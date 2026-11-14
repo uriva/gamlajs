@@ -25,6 +25,13 @@ Deno.test("both sides", () => {
   assertEquals(trim([".", "-"])("-OK."), "OK");
 });
 
+Deno.test("trim all characters and empty string", () => {
+  assertEquals(trim(["a"])("aaa"), "");
+  assertEquals(trim([" "])("   "), "");
+  assertEquals(trim(["a", "b"])("ab"), "");
+  assertEquals(trim(["a"])(""), "");
+});
+
 Deno.test("truncate", () => {
   assertEquals(truncate(3)("Test"), "Tes");
 });
@@ -46,4 +53,7 @@ Deno.test("split", () => {
 
 Deno.test("wrapString", () => {
   assertEquals(wrapString("hello {}")("world"), "hello world");
+  assertEquals(wrapString("<b>{}</b>")("$&"), "<b>$&</b>");
+  assertEquals(wrapString("[{}]")("cost: $5 or $$"), "[cost: $5 or $$]");
+  assertEquals(wrapString("<{}>")("$`$'"), "<$`$'>");
 });

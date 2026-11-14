@@ -42,14 +42,14 @@ export const trimWhitespace = (x: string): string => x.trim();
 export const trim = (characters: string[]) => (str: string): string => {
   const charactersSet = new Set(characters);
   let start = 0;
-  while (charactersSet.has(str[start])) {
+  while (start < str.length && charactersSet.has(str[start])) {
     start += 1;
   }
   let end = str.length - 1;
-  while (charactersSet.has(str[end])) {
+  while (end >= start && charactersSet.has(str[end])) {
     end -= 1;
   }
-  return str.substring(start, end + 1);
+  return str.slice(start, end + 1);
 };
 
 /** Test a regular expression against a string. */
@@ -72,4 +72,4 @@ export const isValidRegExp = (str: string): boolean => {
  * wrapString('<{}>')('x') // '<x>'
  */
 export const wrapString = (wrapping: string) => (inner: string): string =>
-  wrapping.replace("{}", inner);
+  wrapping.replace("{}", () => inner);
