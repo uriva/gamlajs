@@ -213,18 +213,21 @@ export const sortKey = <F extends Func>(
   : ParamOf<F>[] => {
   const keys = xs.map(key);
   const hasPromise = keys.some(isPromise);
+  // Sort by the keys computed above (decorate once) on both paths -- the
+  // sync path previously recomputed key(a)/key(b) in every comparison.
+  // For pure keys results are identical (incl. stability); impure keys
+  // are now called once per element, as the async path already did.
+  const sortByKeys = (resolvedKeys: Comparable[]) => {
+    const paired = xs.map((x, i) => ({ x, key: resolvedKeys[i] }));
+    paired.sort((p, q) => castToInt(comparator(p.key, q.key)));
+    return paired.map((p) => p.x);
+  };
   // @ts-ignore location of error in node
   return hasPromise
     // @ts-ignore cannot infer conditional return type (location of error in deno)
-    ? Promise.all(keys).then(
-      (resolvedKeys) => {
-        const paired = xs.map((x, i) => ({ x, key: resolvedKeys[i] }));
-        paired.sort((p, q) => castToInt(comparator(p.key, q.key)));
-        return paired.map((p) => p.x);
-      },
-    )
+    ? Promise.all(keys).then(sortByKeys)
     // @ts-ignore cannot infer conditional return type (location of error in deno)
-    : sortCompare<ParamOf<F>>((a, b) => comparator(key(a), key(b)))(xs);
+    : sortByKeys(keys);
 };
 
 /** Create array [start..end).
