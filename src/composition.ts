@@ -145,9 +145,17 @@ export const before = <T>(f1: (...args: unknown[]) => T) =>
 /** Logical NOT of a predicate function. */
 export const complement = <F extends Func>(
   f: F,
-): (...x: Parameters<F>) => boolean =>
-  // @ts-expect-error compiler cannot dynamically infer
-  pipe(f, not);
+): (...x: Parameters<F>) => boolean => {
+  // Direct apply+negate. stages[0] member-call: this=stages, as pipe's
+  // first stage. Promise result: direct .then(v => !v). One errorBoundry.
+  const stages: Func[] = [f, not];
+  const build = () =>
+    errorBoundry((...x: Parameters<F>): boolean | Promise<boolean> => {
+      const result = stages[0](...x);
+      return isPromise(result) ? result.then((v) => !v) : !result;
+    });
+  return build() as (...x: Parameters<F>) => boolean;
+};
 
 /** Run a side-effect, return the original input (works with async). */
 export const sideEffect =
