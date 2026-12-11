@@ -61,41 +61,44 @@ export const stack = <Functions extends Func[]>(
 ): (
   _: { [i in keyof Functions]: ParamOf<Functions[i]> },
 ) => JuxtOutput<Functions> => {
-  // Old map-apply stage, under its own errorBoundry.
-  const applyPairs = errorBoundry((pairs: [Func, unknown][]) => {
-    const results: unknown[] = [];
-    for (const [f, x] of pairs) {
-      results.push(f(x));
-    }
-    let anyPromise = false;
-    for (const r of results) {
-      if (isPromise(r)) {
-        anyPromise = true;
-        break;
+  // Apply stage under its own errorBoundry (builder frame: see filter).
+  const buildApply = () =>
+    errorBoundry((pairs: [Func, unknown][]) => {
+      const results: unknown[] = [];
+      for (const [f, x] of pairs) {
+        results.push(f(x));
       }
-    }
-    return anyPromise ? Promise.all(results) : results;
-  });
-  // Outer (old pipe) layer. Pair-build replicates zip: both lengths
-  // read once (Math.min: NaN->none, fractional i<min), functions[i]
-  // before values[i], all values read before any f call. Throws here:
-  // 1 suffix; f throws/rejects: 2 (applyPairs + this).
-  return errorBoundry(
-    (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
-      const minLen = Math.min(
-        functions.length,
-        (values as { length: unknown }).length as number,
-      );
-      const pairs: [Func, unknown][] = [];
-      for (let i = 0; i < minLen; i++) {
-        pairs.push([
-          functions[i]!,
-          (values as Record<number, unknown>)[i],
-        ]);
+      let anyPromise = false;
+      for (const r of results) {
+        if (isPromise(r)) {
+          anyPromise = true;
+          break;
+        }
       }
-      return applyPairs(pairs);
-    },
-  ) as unknown as (
+      return anyPromise ? Promise.all(results) : results;
+    });
+  const applyPairs = buildApply();
+  // Outer layer. Pair-build: both lengths read once (Math.min:
+  // NaN->none, fractional i<min), functions[i] before values[i], all
+  // values read before any f call. Throws here: 1 suffix; f: 2.
+  const buildOuter = () =>
+    errorBoundry(
+      (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
+        const minLen = Math.min(
+          functions.length,
+          (values as { length: unknown }).length as number,
+        );
+        const pairs: [Func, unknown][] = [];
+        for (let i = 0; i < minLen; i++) {
+          pairs.push([
+            functions[i]!,
+            (values as Record<number, unknown>)[i],
+          ]);
+        }
+        return applyPairs(pairs);
+      },
+    );
+  return buildOuter() as unknown as (
     _: { [i in keyof Functions]: ParamOf<Functions[i]> },
   ) => JuxtOutput<Functions>;
 };

@@ -18,12 +18,12 @@ const mapWithoutStack = <F extends UnaryFnUntyped>(f: F) =>
     }
     results.length = i;
   } else {
-    // Non-array iterables (old for-of accepted any iterable): push loop.
+    // Non-array iterables: push loop.
     for (const x of xs as unknown as Iterable<Parameters<F>[0]>) {
       results.push(f(x));
     }
   }
-  // Deferred promise scan after all f calls (old some(isPromise) timing).
+  // Deferred promise scan: after all f calls, break at first promise.
   let anyPromise = false;
   for (const r of results) {
     if (isPromise(r)) {
@@ -77,9 +77,8 @@ const isConcatSpreadable = (b: unknown): boolean => {
   ];
 };
 
-// One-pass flatten (was reduce(concat) fold: O(total^2) copies).
-// Concat semantics: spreadable chunks copied by index, holes preserved;
-// non-spreadable chunks appended whole.
+// One-pass flatten. Concat semantics: spreadable chunks copied by
+// index with holes preserved; non-spreadable chunks appended whole.
 const flattenChunks = (chunks: unknown[]): unknown[] => {
   const result: unknown[] = [];
   for (const chunk of chunks) {
@@ -88,7 +87,7 @@ const flattenChunks = (chunks: unknown[]): unknown[] => {
       continue;
     }
     const rawLength = (chunk as { length: unknown }).length;
-    const len = Math.max(0, Math.floor(Number(rawLength)) || 0);
+    const len = Math.max(0, Math.floor(rawLength as number) || 0);
     for (let i = 0; i < len; i++) {
       if (i in (chunk as object)) {
         result.push((chunk as Record<number, unknown>)[i]);
@@ -106,30 +105,34 @@ const flattenChunks = (chunks: unknown[]): unknown[] => {
  * mapCat((x:number)=>[x,x])([1,2]) // [1,1,2,2]
  */
 export const mapCat = <T, G>(f: Unary<T, G>) => {
-  // Collect phase: all f calls sync up front, chunk refs read only in
-  // flatten (shared-chunk mutations by later f calls stay visible);
-  // Promise.all if any result isPromise, as old map phase.
-  const collectMapped = errorBoundry((xs: T[]) => {
-    const mapped: unknown[] = [];
-    for (const x of xs) {
-      mapped.push(f(x));
-    }
-    // Deferred scan as in mapWithoutStack.
-    let anyPromise = false;
-    for (const r of mapped) {
-      if (isPromise(r)) {
-        anyPromise = true;
-        break;
+  // Collect: all f calls sync up front; chunk refs read only in flatten
+  // (shared-chunk mutations by later f calls stay visible). Promise.all
+  // if any result isPromise.
+  const buildCollect = () =>
+    errorBoundry((xs: T[]) => {
+      const mapped: unknown[] = [];
+      for (const x of xs) {
+        mapped.push(f(x));
       }
-    }
-    return anyPromise ? Promise.all(mapped) : mapped;
-  });
-  // Flatten outside collect's errorBoundry, inside outer: f errors get
-  // 2 suffixes, flatten errors 1 (old map+pipe layers).
-  return errorBoundry((xs: T[]): G => {
-    const mapped = collectMapped(xs);
-    return (isPromise(mapped)
-      ? mapped.then((subs) => flattenChunks(subs))
-      : flattenChunks(mapped)) as G;
-  });
+      // Deferred scan as in mapWithoutStack.
+      let anyPromise = false;
+      for (const r of mapped) {
+        if (isPromise(r)) {
+          anyPromise = true;
+          break;
+        }
+      }
+      return anyPromise ? Promise.all(mapped) : mapped;
+    });
+  const collectMapped = buildCollect();
+  // Flatten outside collect's errorBoundry, inside outer: f errors
+  // 2 suffixes, flatten errors 1.
+  const buildOuter = () =>
+    errorBoundry((xs: T[]): G => {
+      const mapped = collectMapped(xs);
+      return (isPromise(mapped)
+        ? mapped.then((subs) => flattenChunks(subs))
+        : flattenChunks(mapped)) as G;
+    });
+  return buildOuter();
 };

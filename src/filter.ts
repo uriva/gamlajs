@@ -10,12 +10,11 @@ type FilterResult<F extends Func> = true extends IsAsync<F>
   ? Promise<ConstrainedTyping<F>>
   : ConstrainedTyping<F>;
 
-// Single-pass loop (was pipe(map(pairRight(f)), filter(second), map(head))).
-// Invariants vs old juxt(identity, f): f once/element/in order/all sync up
-// front; tail entry is Promise.all([x, f(x)]) iff isPromise(x) or
-// isPromise(f(x)) (promise elements awaited, rejection rejects); {v} /
-// DROPPED entries keep final Promise.all from assimilating sync-kept
-// thenables. Double errorBoundry below preserves suffix counts.
+// Single-pass loop. f: once/element, in order, all sync up front. Tail
+// entry is Promise.all([x, f(x)]) iff isPromise(x)||isPromise(f(x));
+// {v}/DROPPED entries shield sync-kept thenables from assimilation in
+// the final Promise.all. Double errorBoundry: f errors get 2 suffixes.
+// Sentinel: a Symbol equals no element value, so kept undefined/null survive.
 const DROPPED = Symbol("gamla.filter.dropped");
 
 const filterWithoutStack =
@@ -54,9 +53,12 @@ const filterWithoutStack =
 /** Filter an array by predicate; supports async and type guards.
  * @example filter((x:number)=>x>1)([1,2,3]) // [2,3]
  */
+// Builder frames: suffix locations land in this module (distinct lines).
+const filterInner = <F extends Func>(f: F) => errorBoundry(f);
+const filterOuter = <F extends Func>(f: F) => errorBoundry(filterInner(f));
 export const filter = <F extends Func>(f: F): (
   _: ParamOf<F>[],
-) => FilterResult<F> => errorBoundry(errorBoundry(filterWithoutStack(f)));
+) => FilterResult<F> => filterOuter(filterWithoutStack(f));
 
 /** Find first element matching predicate (async supported).
  * @example await find(async (x:number)=>x>1)([1,2,3]) // 2
