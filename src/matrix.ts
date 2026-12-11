@@ -4,8 +4,12 @@ import { reduce } from "./reduce.ts";
 
 /** Repeat an element N times into an array. @example repeat('a',3) // ['a','a','a'] */
 export const repeat = <T>(element: T, times: number): T[] => {
-  const result = [];
-  for (let i = 0; i < times; i++) result.push(element);
+  // Preallocated fill. Count: ceil if positive, else 0 (incl. NaN);
+  // infinite count throws RangeError from Array constructor.
+  const n = Number(times);
+  const count = n > 0 ? Math.ceil(n) : 0;
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) result[i] = element;
   return result;
 };
 
