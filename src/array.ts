@@ -149,10 +149,9 @@ export const zip = <Types extends unknown[]>(
 ): ({
   [K in keyof Types]: Types[K];
 })[] => {
-  // Length phase unchanged (args.map(length) + Math.min(...)): all
-  // lengths read/coerced as before (NaN->0 rows, fractional->ceil).
-  // Deviations: zip([]) now [] (was nonterminating: Math.min()=Infinity);
-  // infinite min length now throws RangeError on preallocation (was hang).
+  // Lengths via args.map(length) + Math.min(...): NaN->0 rows,
+  // fractional->ceil rows. Empty args -> []; infinite min length ->
+  // RangeError from preallocation below.
   if (args.length === 0) return [];
   const minLen = Math.min(...args.map(length));
   const rowCount = minLen > 0 ? Math.ceil(minLen) : 0;
@@ -213,10 +212,8 @@ export const sortKey = <F extends Func>(
   : ParamOf<F>[] => {
   const keys = xs.map(key);
   const hasPromise = keys.some(isPromise);
-  // Sort by the keys computed above (decorate once) on both paths -- the
-  // sync path previously recomputed key(a)/key(b) in every comparison.
-  // For pure keys results are identical (incl. stability); impure keys
-  // are now called once per element, as the async path already did.
+  // Both paths sort pairs by the keys computed above. key must be pure:
+  // called once per element (map phase), never in comparisons.
   const sortByKeys = (resolvedKeys: Comparable[]) => {
     const paired = xs.map((x, i) => ({ x, key: resolvedKeys[i] }));
     paired.sort((p, q) => castToInt(comparator(p.key, q.key)));

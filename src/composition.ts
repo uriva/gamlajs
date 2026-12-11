@@ -33,11 +33,10 @@ type Pipeline<Fs extends Func[]> = Fs extends AnyAsync<Fs>
   ? PromisifyFunction<ComposeMany<Fs>>
   : ComposeMany<Fs>;
 
-// Direct loop (was generic reduce fold). Keep reduceHelper placements:
-// isPromise BEFORE each stage; a promise continues remaining stages via
-// one direct .then on itself; last stage's promise returned as-is.
-// Stages called as locals (this=undefined); only fs[0] keeps member-call
-// shape in pipeWithoutStack (this=array, as before).
+// Stage loop. isPromise checked BEFORE each stage; a promise continues
+// remaining stages via one direct .then on itself; last stage's promise
+// returned as-is. Stages called as locals (this=undefined), except fs[0]
+// member-call in pipeWithoutStack (this=array).
 const runStages = (fs: Func[], i: number, current: unknown): unknown => {
   for (; i < fs.length; i++) {
     if (isPromise(current)) {

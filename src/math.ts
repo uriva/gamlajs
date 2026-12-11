@@ -2,8 +2,7 @@ import { filter } from "./filter.ts";
 import { juxt } from "./juxt.ts";
 import { length } from "./array.ts";
 import { pipe } from "./composition.ts";
-// Direct loop (was reduce(addition, () => 0)): same indexed reads and
-// left-to-right += sequence, no per-element isPromise/addition calls.
+// Indexed loop: xs[i] reads in order, left-to-right += accumulation.
 /** Sum an array of numbers. @example sum([1,2,3]) // 6 */
 export const sum = (xs: number[]): number => {
   let total = 0;

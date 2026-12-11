@@ -43,10 +43,10 @@ type ExtremeResult<F extends Func> = IsAsync<F> extends true
   ? Promise<ParamOf<F>>
   : ParamOf<F>;
 
-// Incumbent-key loop for min/max (was reduceHelper: key recomputed 4x/step
-// sync, 2x async). Calls: 0 for len<=1, else one per element. Ties: min
-// replaces unless bestKey<kx; max replaces iff bestKey<kx (as before).
-// Async step: Promise.all([bestKey, kx]), continue with resolved keys.
+// Incumbent-key loop for min/max. key calls: 0 for len<=1, else one per
+// element; key must be pure. Ties: min replaces unless bestKey<kx; max
+// replaces iff bestKey<kx. Async: Promise.all([bestKey, kx]), continue
+// with resolved keys.
 const extremeByKey = <F extends Func>(
   key: F,
   xs: ParamOf<F>[],
