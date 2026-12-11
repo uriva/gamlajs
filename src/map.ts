@@ -7,12 +7,39 @@ const mapWithoutStack = <F extends UnaryFnUntyped>(f: F) =>
   xs: Parameters<F>[0][],
 ): true extends IsAsync<F> ? Promise<Awaited<ReturnType<F>>[]>
   : ReturnType<F>[] => {
-  const results = [];
-  for (const x of xs) {
-    results.push(f(x));
+  const results: ReturnType<F>[] = [];
+  if (Array.isArray(xs)) {
+    // Preallocated indexed loop replacing the push/for-of loop (iterator
+    // protocol per element + growth copies). Length is re-read every
+    // iteration and elements are read by index, mirroring ArrayIterator
+    // behaviour when f mutates xs mid-loop (appends are visited, holes
+    // read as undefined, shrink stops the loop); results.length = i
+    // drops preallocated trailing holes if xs shrank.
+    results.length = xs.length;
+    let i = 0;
+    for (; i < xs.length; i++) {
+      results[i] = f(xs[i]);
+    }
+    results.length = i;
+  } else {
+    // Non-array iterables (typed by the signature as arrays, but the old
+    // for-of loop accepted any iterable at runtime): same push loop.
+    for (const x of xs as unknown as Iterable<Parameters<F>[0]>) {
+      results.push(f(x));
+    }
+  }
+  // Promise scan deferred until after ALL f calls, breaking at the first
+  // promise -- the old results.some(isPromise) access pattern and timing
+  // (result getters are not observed interleaved with f calls).
+  let anyPromise = false;
+  for (const r of results) {
+    if (isPromise(r)) {
+      anyPromise = true;
+      break;
+    }
   }
   // @ts-expect-error ts cannot reason about this dynamic ternary
-  return results.some(isPromise) ? Promise.all(results) : results;
+  return anyPromise ? Promise.all(results) : results;
 };
 
 /**
@@ -100,11 +127,17 @@ export const mapCat = <T, G>(f: Unary<T, G>) => {
   // its final contents, as the old map-then-concat timing did.
   const collectMapped = errorBoundry((xs: T[]) => {
     const mapped: unknown[] = [];
-    let anyPromise = false;
     for (const x of xs) {
-      const r = f(x);
-      if (isPromise(r)) anyPromise = true;
-      mapped.push(r);
+      mapped.push(f(x));
+    }
+    // Deferred scan, as in mapWithoutStack above (old map phase used
+    // results.some(isPromise) after collecting all results).
+    let anyPromise = false;
+    for (const r of mapped) {
+      if (isPromise(r)) {
+        anyPromise = true;
+        break;
+      }
     }
     return anyPromise ? Promise.all(mapped) : mapped;
   });
