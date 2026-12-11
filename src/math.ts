@@ -2,11 +2,14 @@ import { filter } from "./filter.ts";
 import { juxt } from "./juxt.ts";
 import { length } from "./array.ts";
 import { pipe } from "./composition.ts";
-import { reduce } from "./reduce.ts";
-
-const addition = (a: number, b: number): number => a + b;
+// Direct loop (was reduce(addition, () => 0)): same indexed reads and
+// left-to-right += sequence, no per-element isPromise/addition calls.
 /** Sum an array of numbers. @example sum([1,2,3]) // 6 */
-export const sum: (xs: number[]) => number = reduce(addition, () => 0);
+export const sum = (xs: number[]): number => {
+  let total = 0;
+  for (let i = 0; i < xs.length; i++) total += xs[i];
+  return total;
+};
 /** Divide y by x (curried). @example divide(2)(10) // 5 */
 export const divide = (x: number) => (y: number): number => y / x;
 /** Multiply y by x (curried). @example times(2)(10) // 20 */
