@@ -60,13 +60,23 @@ export const stack = <Functions extends Func[]>(
   ...functions: Functions
 ): (
   _: { [i in keyof Functions]: ParamOf<Functions[i]> },
-) => JuxtOutput<Functions> => {
-  // Apply stage under its own errorBoundry (builder frame: see filter).
-  const buildApply = () =>
-    errorBoundry((pairs: [Func, unknown][]) => {
-      const results: unknown[] = [];
-      for (const [f, x] of pairs) {
-        results.push(f(x));
+) => JuxtOutput<Functions> =>
+  errorBoundry(
+    (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
+      // Read all inputs before calling any function (handles mutation).
+      const minLen = Math.min(
+        functions.length,
+        (values as { length: unknown }).length as number,
+      );
+      const count = minLen > 0 ? Math.ceil(minLen) : 0;
+      const inputs = new Array(count);
+      for (let i = 0; i < count; i++) {
+        inputs[i] = (values as Record<number, unknown>)[i];
+      }
+      const results = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const f = functions[i]!;
+        results[i] = f(inputs[i]);
       }
       let anyPromise = false;
       for (const r of results) {
@@ -76,32 +86,10 @@ export const stack = <Functions extends Func[]>(
         }
       }
       return anyPromise ? Promise.all(results) : results;
-    });
-  const applyPairs = buildApply();
-  // Outer layer. Pair-build: both lengths read once (Math.min:
-  // NaN->none, fractional i<min), functions[i] before values[i], all
-  // values read before any f call. Throws here: 1 suffix; f: 2.
-  const buildOuter = () =>
-    errorBoundry(
-      (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
-        const minLen = Math.min(
-          functions.length,
-          (values as { length: unknown }).length as number,
-        );
-        const pairs: [Func, unknown][] = [];
-        for (let i = 0; i < minLen; i++) {
-          pairs.push([
-            functions[i]!,
-            (values as Record<number, unknown>)[i],
-          ]);
-        }
-        return applyPairs(pairs);
-      },
-    );
-  return buildOuter() as unknown as (
+    },
+  ) as unknown as (
     _: { [i in keyof Functions]: ParamOf<Functions[i]> },
   ) => JuxtOutput<Functions>;
-};
 
 /** Apply multiple functions and then concat their results. */
 export const juxtCat = <

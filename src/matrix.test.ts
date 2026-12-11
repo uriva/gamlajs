@@ -1,5 +1,13 @@
-import { assertEquals } from "@std/assert";
-import { explode, product } from "./matrix.ts";
+import { assertEquals, assertThrows } from "@std/assert";
+import { explode, product, repeat } from "./matrix.ts";
+
+Deno.test("repeat", () => {
+  assertEquals(repeat("a", 3), ["a", "a", "a"]);
+  assertEquals(repeat("a", 0), []);
+  assertEquals(repeat("a", -2), []);
+  assertEquals(repeat("a", NaN), []);
+  assertThrows(() => repeat("a", Infinity), RangeError);
+});
 
 Deno.test("product", () => {
   assertEquals(product([]), [[]]);

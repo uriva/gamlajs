@@ -1,6 +1,6 @@
 import { assertEquals } from "@std/assert";
 import { pipe } from "./composition.ts";
-import { alljuxt, anyjuxt, juxt, juxtCat, pairRight } from "./juxt.ts";
+import { alljuxt, anyjuxt, juxt, juxtCat, pairRight, stack } from "./juxt.ts";
 import { map } from "./map.ts";
 import { multiply } from "./math.ts";
 import { not } from "./operator.ts";
@@ -87,6 +87,31 @@ Deno.test("alljuxt", () => {
       (x: number) => x > 1,
     )(3),
     false,
+  );
+});
+
+Deno.test("stack sync, async, and input mutation isolation", async () => {
+  assertEquals(
+    stack((x: number) => x + 1, (s: string) => s.toUpperCase())([1, "hi"]),
+    [2, "HI"],
+  );
+  assertEquals(
+    await stack(
+      (x: number) => wrapPromise(x * 2),
+      (s: string) => s + "!",
+    )([3, "ok"]),
+    [6, "ok!"],
+  );
+  const input: [number, number] = [1, 2];
+  assertEquals(
+    stack(
+      (x: number) => {
+        input[1] = 999;
+        return x + 10;
+      },
+      (y: number) => y,
+    )(input),
+    [11, 2],
   );
 });
 

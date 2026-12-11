@@ -1,6 +1,5 @@
 import { reverse } from "./array.ts";
 import type { ComposeMany } from "./composeTyping.ts";
-import { not } from "./operator.ts";
 import { isPromise } from "./promise.ts";
 import { currentLocation } from "./trace.ts";
 import type {
@@ -145,17 +144,11 @@ export const before = <T>(f1: (...args: unknown[]) => T) =>
 /** Logical NOT of a predicate function. */
 export const complement = <F extends Func>(
   f: F,
-): (...x: Parameters<F>) => boolean => {
-  // Direct apply+negate. stages[0] member-call: this=stages, as pipe's
-  // first stage. Promise result: direct .then(v => !v). One errorBoundry.
-  const stages: Func[] = [f, not];
-  const build = () =>
-    errorBoundry((...x: Parameters<F>): boolean | Promise<boolean> => {
-      const result = stages[0](...x);
-      return isPromise(result) ? result.then((v) => !v) : !result;
-    });
-  return build() as (...x: Parameters<F>) => boolean;
-};
+): (...x: Parameters<F>) => boolean =>
+  errorBoundry((...x: Parameters<F>): boolean | Promise<boolean> => {
+    const result = f(...x);
+    return isPromise(result) ? result.then((v) => !v) : !result;
+  }) as (...x: Parameters<F>) => boolean;
 
 /** Run a side-effect, return the original input (works with async). */
 export const sideEffect =

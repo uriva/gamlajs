@@ -44,6 +44,40 @@ Deno.test("max call stack is not a limit on array size", () => {
   assertEquals(max((x: number) => x)(bigArray), size - 1);
 });
 
+Deno.test("min/max call key once per element and preserve tie-breaking", () => {
+  let minCalls = 0;
+  const a = { id: 1, k: 2 };
+  const b = { id: 2, k: 2 };
+  assertEquals(
+    min((x: { id: number; k: number }) => {
+      minCalls++;
+      return x.k;
+    })([a, b]),
+    b,
+  );
+  assertEquals(minCalls, 2);
+
+  let maxCalls = 0;
+  assertEquals(
+    max((x: { id: number; k: number }) => {
+      maxCalls++;
+      return x.k;
+    })([a, b]),
+    a,
+  );
+  assertEquals(maxCalls, 2);
+
+  let singletonCalls = 0;
+  assertEquals(
+    min((x: number) => {
+      singletonCalls++;
+      return x;
+    })([42]),
+    42,
+  );
+  assertEquals(singletonCalls, 0);
+});
+
 const _1: number = min((x: number) => x)([1, 2, 3, 4]);
 const _2: number = max((x: number) => x)([1, 2, 3, 4]);
 const _3: Promise<number> = min((x: number) => Promise.resolve(x))([

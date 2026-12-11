@@ -12,6 +12,7 @@ import {
   includedIn,
   init,
   prepend,
+  range,
   slidingWindow,
   sort,
   sortCompare,
@@ -224,4 +225,26 @@ Deno.test("append", () => {
 
 Deno.test("prepend", () => {
   assertEquals(prepend(2)([1]), [2, 1]);
+});
+
+Deno.test("zip empty args", () => {
+  assertEquals(zip([]), []);
+});
+
+Deno.test("range edge cases", () => {
+  assertEquals(range(0, 3), [0, 1, 2]);
+  assertEquals(range(3, 3), []);
+  assertEquals(range(5, 2), []);
+  assertEquals(range(NaN, 3), []);
+  assertEquals(range(0, 2.5), [0, 1, 2]);
+});
+
+Deno.test("sortKey evaluates key once per element synchronously", () => {
+  let calls = 0;
+  const result = sortKey((x: number) => {
+    calls++;
+    return -x;
+  })([3, 1, 2, 4]);
+  assertEquals(result, [4, 3, 2, 1]);
+  assertEquals(calls, 4);
 });

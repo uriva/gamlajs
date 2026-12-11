@@ -74,3 +74,30 @@ Deno.test("intersectBy", () => {
     [{ id: 1 }],
   );
 });
+
+Deno.test("filter mixed sync/async, falsy values, and thenables", async () => {
+  assertEquals(
+    await filter((x: number) => x % 2 === 0 ? wrapPromise(x > 2) : x > 1)([
+      1,
+      2,
+      3,
+      4,
+      5,
+    ]),
+    [3, 4, 5],
+  );
+  const falsy = [0, "", null, undefined, false];
+  assertEquals(
+    await filter((_x: unknown) => wrapPromise(true))(falsy),
+    falsy,
+  );
+  // Plain thenables (not full Promises) kept after an async item stay unassimilated.
+  const thenable = { then: (resolve: (v: number) => void) => resolve(99) };
+  assertEquals(
+    await filter((x: unknown) => x === 1 ? wrapPromise(true) : true)([
+      1,
+      thenable,
+    ]),
+    [1, thenable],
+  );
+});

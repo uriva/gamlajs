@@ -13,7 +13,7 @@ type FilterResult<F extends Func> = true extends IsAsync<F>
 // Single-pass loop. f: once/element, in order, all sync up front. Tail
 // entry is Promise.all([x, f(x)]) iff isPromise(x)||isPromise(f(x));
 // {v}/DROPPED entries shield sync-kept thenables from assimilation in
-// the final Promise.all. Double errorBoundry: f errors get 2 suffixes.
+// the final Promise.all.
 // Sentinel: a Symbol equals no element value, so kept undefined/null survive.
 const DROPPED = Symbol("gamla.filter.dropped");
 
@@ -42,23 +42,19 @@ const filterWithoutStack =
     }
     if (tail === null) return result as unknown as FilterResult<F>;
     return Promise.all(tail).then((resolved) => {
-      const kept: ParamOf<F>[] = [...result];
       for (const v of resolved) {
-        if (v !== DROPPED) kept.push((v as { v: ParamOf<F> }).v);
+        if (v !== DROPPED) result.push((v as { v: ParamOf<F> }).v);
       }
-      return kept;
+      return result;
     }) as unknown as FilterResult<F>;
   };
 
 /** Filter an array by predicate; supports async and type guards.
  * @example filter((x:number)=>x>1)([1,2,3]) // [2,3]
  */
-// Builder frames: suffix locations land in this module (distinct lines).
-const filterInner = <F extends Func>(f: F) => errorBoundry(f);
-const filterOuter = <F extends Func>(f: F) => errorBoundry(filterInner(f));
 export const filter = <F extends Func>(f: F): (
   _: ParamOf<F>[],
-) => FilterResult<F> => filterOuter(filterWithoutStack(f));
+) => FilterResult<F> => errorBoundry(filterWithoutStack(f));
 
 /** Find first element matching predicate (async supported).
  * @example await find(async (x:number)=>x>1)([1,2,3]) // 2

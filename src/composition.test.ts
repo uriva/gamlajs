@@ -28,9 +28,15 @@ Deno.test("compose applies functions in correct order", () => {
   );
 });
 
-Deno.test("complement", () => {
+Deno.test("complement", async () => {
   assertEquals(complement(identity<boolean>)(true), false);
   assertEquals(complement(not)(true), true);
+  assertEquals(
+    await (complement((x: boolean) => wrapPromise(x))(
+      true,
+    ) as unknown as Promise<boolean>),
+    false,
+  );
 });
 
 Deno.test("pipe is able to mix sync and async functions", async () => {

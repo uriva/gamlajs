@@ -65,16 +65,16 @@ export const each = <F extends UnaryFnUntyped>(f: F) =>
   return undefined as unknown as true extends IsAsync<F> ? Promise<void> : void;
 };
 
-// Array.prototype.concat spreadability: @@isConcatSpreadable if present
-// (HasProperty then Get, as in the spec), else Array.isArray.
+// Array.prototype.concat spreadability (ES IsConcatSpreadable):
+// @@isConcatSpreadable if defined, else Array.isArray.
 const isConcatSpreadable = (b: unknown): boolean => {
   if (b === null || (typeof b !== "object" && typeof b !== "function")) {
     return false;
   }
-  if (!(Symbol.isConcatSpreadable in b)) return Array.isArray(b);
-  return !!(b as { [Symbol.isConcatSpreadable]?: unknown })[
+  const spreadable = (b as { [Symbol.isConcatSpreadable]?: unknown })[
     Symbol.isConcatSpreadable
   ];
+  return spreadable !== undefined ? Boolean(spreadable) : Array.isArray(b);
 };
 
 // One-pass flatten. Concat semantics: spreadable chunks copied by
@@ -87,7 +87,11 @@ const flattenChunks = (chunks: unknown[]): unknown[] => {
       continue;
     }
     const rawLength = (chunk as { length: unknown }).length;
-    const len = Math.max(0, Math.floor(rawLength as number) || 0);
+    const num = Math.floor(rawLength as number);
+    const len = num > 0 ? num : 0;
+    if (len > 0xffffffff - result.length) {
+      throw new RangeError("Invalid array length");
+    }
     for (let i = 0; i < len; i++) {
       if (i in (chunk as object)) {
         result.push((chunk as Record<number, unknown>)[i]);
@@ -104,35 +108,20 @@ const flattenChunks = (chunks: unknown[]): unknown[] => {
  * @example
  * mapCat((x:number)=>[x,x])([1,2]) // [1,1,2,2]
  */
-export const mapCat = <T, G>(f: Unary<T, G>) => {
-  // Collect: all f calls sync up front; chunk refs read only in flatten
-  // (shared-chunk mutations by later f calls stay visible). Promise.all
-  // if any result isPromise.
-  const buildCollect = () =>
-    errorBoundry((xs: T[]) => {
-      const mapped: unknown[] = [];
-      for (const x of xs) {
-        mapped.push(f(x));
+export const mapCat = <T, G>(f: Unary<T, G>): (xs: T[]) => G =>
+  errorBoundry((xs: T[]): G => {
+    const mapped: unknown[] = [];
+    for (const x of xs) {
+      mapped.push(f(x));
+    }
+    let anyPromise = false;
+    for (const r of mapped) {
+      if (isPromise(r)) {
+        anyPromise = true;
+        break;
       }
-      // Deferred scan as in mapWithoutStack.
-      let anyPromise = false;
-      for (const r of mapped) {
-        if (isPromise(r)) {
-          anyPromise = true;
-          break;
-        }
-      }
-      return anyPromise ? Promise.all(mapped) : mapped;
-    });
-  const collectMapped = buildCollect();
-  // Flatten outside collect's errorBoundry, inside outer: f errors
-  // 2 suffixes, flatten errors 1.
-  const buildOuter = () =>
-    errorBoundry((xs: T[]): G => {
-      const mapped = collectMapped(xs);
-      return (isPromise(mapped)
-        ? mapped.then((subs) => flattenChunks(subs))
-        : flattenChunks(mapped)) as G;
-    });
-  return buildOuter();
-};
+    }
+    return (anyPromise
+      ? Promise.all(mapped).then(flattenChunks)
+      : flattenChunks(mapped)) as G;
+  });

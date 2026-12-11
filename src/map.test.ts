@@ -1,4 +1,4 @@
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertThrows } from "@std/assert";
 import { each, map, mapCat } from "./map.ts";
 import { wrapPromise } from "./promise.ts";
 
@@ -53,5 +53,46 @@ Deno.test("mapCat", async () => {
       2,
     ]),
     [1, 2, 2, 3],
+  );
+});
+
+Deno.test("mapCat sync and isConcatSpreadable semantics", () => {
+  assertEquals(mapCat((x: number) => [x, x + 1])([1, 2]), [1, 2, 2, 3]);
+
+  // Own [Symbol.isConcatSpreadable] = undefined falls back to Array.isArray (spreads).
+  const arrWithUndef = Object.assign([1, 2], {
+    [Symbol.isConcatSpreadable]: undefined,
+  });
+  assertEquals(mapCat((x: number[]) => x)([arrWithUndef]), [1, 2]);
+
+  // [Symbol.isConcatSpreadable] = false prevents spreading arrays.
+  const nonSpreadable = Object.assign([1, 2], {
+    [Symbol.isConcatSpreadable]: false,
+  });
+  assertEquals(
+    mapCat((x: unknown) => x)([nonSpreadable]),
+    [nonSpreadable],
+  );
+
+  // Array-like with [Symbol.isConcatSpreadable] = true spreads with holes.
+  const arrayLike = {
+    0: "a",
+    2: "c",
+    length: 3,
+    [Symbol.isConcatSpreadable]: true,
+  };
+  const flattened = mapCat((x: unknown) => x)([arrayLike]) as unknown[];
+  assertEquals(flattened.length, 3);
+  assertEquals(0 in flattened, true);
+  assertEquals(1 in flattened, false);
+  assertEquals(2 in flattened, true);
+  assertEquals(flattened[0], "a");
+  assertEquals(flattened[2], "c");
+
+  // Infinite spreadable length throws RangeError rather than looping forever.
+  const infiniteLike = { length: Infinity, [Symbol.isConcatSpreadable]: true };
+  assertThrows(
+    () => mapCat((x: unknown) => x)([infiniteLike]),
+    RangeError,
   );
 });
