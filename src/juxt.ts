@@ -61,8 +61,7 @@ export const stack = <Functions extends Func[]>(
 ): (
   _: { [i in keyof Functions]: ParamOf<Functions[i]> },
 ) => JuxtOutput<Functions> => {
-  // Apply phase (the old map(([f, x]) => f(x)) stage) under its own
-  // errorBoundry, exactly as that map stage was errorBoundry-wrapped.
+  // Old map-apply stage, under its own errorBoundry.
   const applyPairs = errorBoundry((pairs: [Func, unknown][]) => {
     const results: unknown[] = [];
     for (const [f, x] of pairs) {
@@ -77,16 +76,10 @@ export const stack = <Functions extends Func[]>(
     }
     return anyPromise ? Promise.all(results) : results;
   });
-  // Whole stack result (the old pipe layer) around a direct pairing +
-  // apply. Pair-building replicates zip([functions, values]): both
-  // lengths read once (values.length even when functions is empty, so a
-  // null values still throws there), MinLen via Math.min (NaN ->
-  // no pairs, fractional -> i < minLen), functions[i] read before
-  // values[i] per row, and ALL values[i] reads happen before any f
-  // call, as zip read them into rows first. Pair-build throws are
-  // augmented only by this outer layer (1 suffix, as the old pipe
-  // layer did); f throws/rejections get applyPairs' suffix plus this
-  // one (2, as old map+pipe layers did).
+  // Outer (old pipe) layer. Pair-build replicates zip: both lengths
+  // read once (Math.min: NaN->none, fractional i<min), functions[i]
+  // before values[i], all values read before any f call. Throws here:
+  // 1 suffix; f throws/rejects: 2 (applyPairs + this).
   return errorBoundry(
     (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
       const minLen = Math.min(

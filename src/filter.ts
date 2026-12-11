@@ -10,27 +10,12 @@ type FilterResult<F extends Func> = true extends IsAsync<F>
   ? Promise<ConstrainedTyping<F>>
   : ConstrainedTyping<F>;
 
-// Direct single-pass loop. This replaces the old
-// pipe(map(pairRight(f)), filter-by-second, map(head)) composition, which
-// allocated a [value, predicateResult] pair per element and made three
-// passes over the array (plus two extra errorBoundry wrappers at
-// construction time). Semantics preserved: f is called once per element,
-// in order, all calls happen synchronously up front (even on the async
-// path, exactly as the old map(pairRight(f)) did), kept elements are those
-// with a truthy predicate result, in input order. Only if some predicate
-// result -- or some element itself -- is a gamla promise does the loop
-// switch to collecting a `tail` and Promise.all-ing it. That switch
-// mirrors the old juxt(identity, f) per element exactly: juxt returned
-// Promise.all([x, f(x)]) whenever identity's result (x itself) or f's
-// result was a promise, so promise-like elements were awaited and their
-// rejection rejected the whole filter even when the predicate dropped
-// the element. Tail entries are { v } wrappers (or the DROPPED sentinel)
-// so the final Promise.all cannot itself assimilate a synchronously kept
-// thenable element the way the old pair arrays protected it. Elements
-// kept synchronously before the first promise are already in `result`
-// and precede the whole tail.
-// Kept at module scope so the public `filter` can wrap it in errorBoundry
-// exactly as the old inner/outer layers did.
+// Single-pass loop (was pipe(map(pairRight(f)), filter(second), map(head))).
+// Invariants vs old juxt(identity, f): f once/element/in order/all sync up
+// front; tail entry is Promise.all([x, f(x)]) iff isPromise(x) or
+// isPromise(f(x)) (promise elements awaited, rejection rejects); {v} /
+// DROPPED entries keep final Promise.all from assimilating sync-kept
+// thenables. Double errorBoundry below preserves suffix counts.
 const DROPPED = Symbol("gamla.filter.dropped");
 
 const filterWithoutStack =

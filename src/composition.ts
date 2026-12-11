@@ -33,20 +33,11 @@ type Pipeline<Fs extends Func[]> = Fs extends AnyAsync<Fs>
   ? PromisifyFunction<ComposeMany<Fs>>
   : ComposeMany<Fs>;
 
-// Apply stages fs[i..] to `current`, left to right. Direct loop replacing
-// the old generic reduce fold -- which re-sliced the stage list on every
-// call, paid a reduceHelper frame plus a closure call per stage, and
-// checked isPromise on the accumulator at the top of every iteration.
-// This keeps that exact check placement: the promise test runs BEFORE
-// each stage application (including before the first tail stage, on the
-// first stage's result), and a promise found there continues the
-// remaining stages inside .then -- one direct .then call on the promise
-// itself, as reduceHelper did, not Promise.resolve assimilation. A
-// promise returned by the LAST stage is returned as-is (loop ends without
-// a further check), as before. Stages are called as plain locals
-// (this === undefined), matching the old (v, f) => f(v) reducer; only the
-// first stage keeps its old member-call shape fs[0](...x) in
-// pipeWithoutStack below.
+// Direct loop (was generic reduce fold). Keep reduceHelper placements:
+// isPromise BEFORE each stage; a promise continues remaining stages via
+// one direct .then on itself; last stage's promise returned as-is.
+// Stages called as locals (this=undefined); only fs[0] keeps member-call
+// shape in pipeWithoutStack (this=array, as before).
 const runStages = (fs: Func[], i: number, current: unknown): unknown => {
   for (; i < fs.length; i++) {
     if (isPromise(current)) {
@@ -63,8 +54,7 @@ const pipeWithoutStack = <Fs extends Func[]>(
   ...fs: ValidPipe<Fs>
 ): Pipeline<Fs> =>
   ((...x) => {
-    // Sync loop inlined here (runStages is only entered from a .then
-    // continuation), with runStages' check-before-stage placement.
+    // Sync loop inlined; runStages only from .then continuations.
     let current: unknown = fs[0](...x);
     for (let i = 1; i < fs.length; i++) {
       if (isPromise(current)) {

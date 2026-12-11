@@ -9,12 +9,8 @@ const mapWithoutStack = <F extends UnaryFnUntyped>(f: F) =>
   : ReturnType<F>[] => {
   const results: ReturnType<F>[] = [];
   if (Array.isArray(xs)) {
-    // Preallocated indexed loop replacing the push/for-of loop (iterator
-    // protocol per element + growth copies). Length is re-read every
-    // iteration and elements are read by index, mirroring ArrayIterator
-    // behaviour when f mutates xs mid-loop (appends are visited, holes
-    // read as undefined, shrink stops the loop); results.length = i
-    // drops preallocated trailing holes if xs shrank.
+    // Indexed loop, length re-read per iteration (appends during f are
+    // visited, shrink stops); trim preallocated holes if xs shrank.
     results.length = xs.length;
     let i = 0;
     for (; i < xs.length; i++) {
@@ -22,15 +18,12 @@ const mapWithoutStack = <F extends UnaryFnUntyped>(f: F) =>
     }
     results.length = i;
   } else {
-    // Non-array iterables (typed by the signature as arrays, but the old
-    // for-of loop accepted any iterable at runtime): same push loop.
+    // Non-array iterables (old for-of accepted any iterable): push loop.
     for (const x of xs as unknown as Iterable<Parameters<F>[0]>) {
       results.push(f(x));
     }
   }
-  // Promise scan deferred until after ALL f calls, breaking at the first
-  // promise -- the old results.some(isPromise) access pattern and timing
-  // (result getters are not observed interleaved with f calls).
+  // Deferred promise scan after all f calls (old some(isPromise) timing).
   let anyPromise = false;
   for (const r of results) {
     if (isPromise(r)) {
@@ -84,14 +77,9 @@ const isConcatSpreadable = (b: unknown): boolean => {
   ];
 };
 
-// Append every chunk into one fresh array in a single pass. Replaces the
-// old reduce((a, b) => a.concat(b), () => []) fold, which re-copied the
-// whole accumulator for every chunk (O(total^2) copying). Concat
-// semantics preserved per chunk: spreadable chunks contribute indexed
-// elements 0..length-1 with holes preserved (missing index -> length
-// grows without a slot, exactly what concat produces); non-spreadable
-// chunks (non-arrays without the flag, arrays with the flag false) are
-// appended whole.
+// One-pass flatten (was reduce(concat) fold: O(total^2) copies).
+// Concat semantics: spreadable chunks copied by index, holes preserved;
+// non-spreadable chunks appended whole.
 const flattenChunks = (chunks: unknown[]): unknown[] => {
   const result: unknown[] = [];
   for (const chunk of chunks) {
@@ -118,20 +106,15 @@ const flattenChunks = (chunks: unknown[]): unknown[] => {
  * mapCat((x:number)=>[x,x])([1,2]) // [1,1,2,2]
  */
 export const mapCat = <T, G>(f: Unary<T, G>) => {
-  // Phase 1 (collect): f called once per element, in order, all calls
-  // synchronous up front -- exactly the old map(f) phase, including its
-  // errorBoundry layer. If any result is a gamla promise, Promise.all
-  // over the collected results (assimilating thenables as map did).
-  // Chunk REFERENCES are collected and only read in phase 2, so a chunk
-  // array mutated by a later f call (shared/mutated chunk) is read with
-  // its final contents, as the old map-then-concat timing did.
+  // Collect phase: all f calls sync up front, chunk refs read only in
+  // flatten (shared-chunk mutations by later f calls stay visible);
+  // Promise.all if any result isPromise, as old map phase.
   const collectMapped = errorBoundry((xs: T[]) => {
     const mapped: unknown[] = [];
     for (const x of xs) {
       mapped.push(f(x));
     }
-    // Deferred scan, as in mapWithoutStack above (old map phase used
-    // results.some(isPromise) after collecting all results).
+    // Deferred scan as in mapWithoutStack.
     let anyPromise = false;
     for (const r of mapped) {
       if (isPromise(r)) {
@@ -141,10 +124,8 @@ export const mapCat = <T, G>(f: Unary<T, G>) => {
     }
     return anyPromise ? Promise.all(mapped) : mapped;
   });
-  // Phase 2 (flatten) sits OUTSIDE collectMapped's errorBoundry and
-  // inside the outer one (the old pipe layer): f throws/rejects get two
-  // location suffixes (map + pipe layers), flatten-phase throws get one
-  // (pipe layer) -- suffix counts of the old composition.
+  // Flatten outside collect's errorBoundry, inside outer: f errors get
+  // 2 suffixes, flatten errors 1 (old map+pipe layers).
   return errorBoundry((xs: T[]): G => {
     const mapped = collectMapped(xs);
     return (isPromise(mapped)
