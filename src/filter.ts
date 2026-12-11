@@ -33,38 +33,38 @@ type FilterResult<F extends Func> = true extends IsAsync<F>
 // exactly as the old inner/outer layers did.
 const DROPPED = Symbol("gamla.filter.dropped");
 
-const filterWithoutStack = <F extends Func>(f: F) =>
-(xs: ParamOf<F>[]): FilterResult<F> => {
-  const result: ParamOf<F>[] = [];
-  let tail: unknown[] | null = null;
-  for (const x of xs) {
-    const check = f(x);
-    const promise = isPromise(check);
-    const elemPromise = isPromise(x);
-    if (tail === null && !promise && !elemPromise) {
-      if (check) result.push(x);
-    } else {
-      if (tail === null) tail = [];
-      if (promise || elemPromise) {
-        tail.push(
-          Promise.all([x, check] as unknown[]).then(([xv, b]) =>
-            b ? { v: xv } : DROPPED
-          ),
-        );
+const filterWithoutStack =
+  <F extends Func>(f: F) => (xs: ParamOf<F>[]): FilterResult<F> => {
+    const result: ParamOf<F>[] = [];
+    let tail: unknown[] | null = null;
+    for (const x of xs) {
+      const check = f(x);
+      const promise = isPromise(check);
+      const elemPromise = isPromise(x);
+      if (tail === null && !promise && !elemPromise) {
+        if (check) result.push(x);
       } else {
-        tail.push(check ? { v: x } : DROPPED);
+        if (tail === null) tail = [];
+        if (promise || elemPromise) {
+          tail.push(
+            Promise.all([x, check] as unknown[]).then(([xv, b]) =>
+              b ? { v: xv } : DROPPED
+            ),
+          );
+        } else {
+          tail.push(check ? { v: x } : DROPPED);
+        }
       }
     }
-  }
-  if (tail === null) return result as unknown as FilterResult<F>;
-  return Promise.all(tail).then((resolved) => {
-    const kept: ParamOf<F>[] = [...result];
-    for (const v of resolved) {
-      if (v !== DROPPED) kept.push((v as { v: ParamOf<F> }).v);
-    }
-    return kept;
-  }) as unknown as FilterResult<F>;
-};
+    if (tail === null) return result as unknown as FilterResult<F>;
+    return Promise.all(tail).then((resolved) => {
+      const kept: ParamOf<F>[] = [...result];
+      for (const v of resolved) {
+        if (v !== DROPPED) kept.push((v as { v: ParamOf<F> }).v);
+      }
+      return kept;
+    }) as unknown as FilterResult<F>;
+  };
 
 /** Filter an array by predicate; supports async and type guards.
  * @example filter((x:number)=>x>1)([1,2,3]) // [2,3]

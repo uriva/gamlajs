@@ -2,7 +2,6 @@ import { reverse } from "./array.ts";
 import type { ComposeMany } from "./composeTyping.ts";
 import { not } from "./operator.ts";
 import { isPromise } from "./promise.ts";
-import { reduce } from "./reduce.ts";
 import { currentLocation } from "./trace.ts";
 import type {
   AnyAsync,
@@ -34,14 +33,48 @@ type Pipeline<Fs extends Func[]> = Fs extends AnyAsync<Fs>
   ? PromisifyFunction<ComposeMany<Fs>>
   : ComposeMany<Fs>;
 
+// Apply stages fs[i..] to `current`, left to right. Direct loop replacing
+// the old generic reduce fold -- which re-sliced the stage list on every
+// call, paid a reduceHelper frame plus a closure call per stage, and
+// checked isPromise on the accumulator at the top of every iteration.
+// This keeps that exact check placement: the promise test runs BEFORE
+// each stage application (including before the first tail stage, on the
+// first stage's result), and a promise found there continues the
+// remaining stages inside .then -- one direct .then call on the promise
+// itself, as reduceHelper did, not Promise.resolve assimilation. A
+// promise returned by the LAST stage is returned as-is (loop ends without
+// a further check), as before. Stages are called as plain locals
+// (this === undefined), matching the old (v, f) => f(v) reducer; only the
+// first stage keeps its old member-call shape fs[0](...x) in
+// pipeWithoutStack below.
+const runStages = (fs: Func[], i: number, current: unknown): unknown => {
+  for (; i < fs.length; i++) {
+    if (isPromise(current)) {
+      return current.then((s) => runStages(fs, i, s));
+    }
+    const f = fs[i]!;
+    current = f(current);
+  }
+  return current;
+};
+
 /** Compose functions left-to-right; supports async seamlessly. */
 const pipeWithoutStack = <Fs extends Func[]>(
   ...fs: ValidPipe<Fs>
 ): Pipeline<Fs> =>
-  ((...x) =>
-    reduce((v, f: Func) => f(v), () => fs[0](...x))(fs.slice(1))) as Pipeline<
-      Fs
-    >;
+  ((...x) => {
+    // Sync loop inlined here (runStages is only entered from a .then
+    // continuation), with runStages' check-before-stage placement.
+    let current: unknown = fs[0](...x);
+    for (let i = 1; i < fs.length; i++) {
+      if (isPromise(current)) {
+        return current.then((s) => runStages(fs as Func[], i, s));
+      }
+      const f = fs[i]!;
+      current = f(current);
+    }
+    return current;
+  }) as Pipeline<Fs>;
 
 // deno-lint-ignore no-explicit-any
 const augmentAndRethrowException = (location: string) => (e: any): never => {
