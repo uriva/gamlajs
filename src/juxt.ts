@@ -1,7 +1,6 @@
-import { allmap, anymap, concat, zip } from "./array.ts";
-import { identity, pipe } from "./composition.ts";
+import { allmap, anymap, concat } from "./array.ts";
+import { errorBoundry, identity, pipe } from "./composition.ts";
 import { isPromise } from "./promise.ts";
-import { map } from "./map.ts";
 import type {
   AnyAsync,
   CompatibleInputs,
@@ -61,9 +60,52 @@ export const stack = <Functions extends Func[]>(
   ...functions: Functions
 ): (
   _: { [i in keyof Functions]: ParamOf<Functions[i]> },
-) => JuxtOutput<Functions> =>
-  // @ts-expect-error reason: too complex
-  pipe((values) => zip([functions, values]), map(([f, x]) => f(x)));
+) => JuxtOutput<Functions> => {
+  // Apply phase (the old map(([f, x]) => f(x)) stage) under its own
+  // errorBoundry, exactly as that map stage was errorBoundry-wrapped.
+  const applyPairs = errorBoundry((pairs: [Func, unknown][]) => {
+    const results: unknown[] = [];
+    for (const [f, x] of pairs) {
+      results.push(f(x));
+    }
+    let anyPromise = false;
+    for (const r of results) {
+      if (isPromise(r)) {
+        anyPromise = true;
+        break;
+      }
+    }
+    return anyPromise ? Promise.all(results) : results;
+  });
+  // Whole stack result (the old pipe layer) around a direct pairing +
+  // apply. Pair-building replicates zip([functions, values]): both
+  // lengths read once (values.length even when functions is empty, so a
+  // null values still throws there), MinLen via Math.min (NaN ->
+  // no pairs, fractional -> i < minLen), functions[i] read before
+  // values[i] per row, and ALL values[i] reads happen before any f
+  // call, as zip read them into rows first. Pair-build throws are
+  // augmented only by this outer layer (1 suffix, as the old pipe
+  // layer did); f throws/rejections get applyPairs' suffix plus this
+  // one (2, as old map+pipe layers did).
+  return errorBoundry(
+    (values: { [i in keyof Functions]: ParamOf<Functions[i]> }) => {
+      const minLen = Math.min(
+        functions.length,
+        (values as { length: unknown }).length as number,
+      );
+      const pairs: [Func, unknown][] = [];
+      for (let i = 0; i < minLen; i++) {
+        pairs.push([
+          functions[i]!,
+          (values as Record<number, unknown>)[i],
+        ]);
+      }
+      return applyPairs(pairs);
+    },
+  ) as unknown as (
+    _: { [i in keyof Functions]: ParamOf<Functions[i]> },
+  ) => JuxtOutput<Functions>;
+};
 
 /** Apply multiple functions and then concat their results. */
 export const juxtCat = <
