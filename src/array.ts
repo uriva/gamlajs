@@ -231,8 +231,12 @@ export const sortKey = <F extends Func>(
  * @example range(0,3) // [0,1,2]
  */
 export const range = (start: number, end: number): number[] => {
-  const result = [];
-  for (let i = start; i < end; i++) result.push(i);
+  // Preallocated fill. Count: ceil(end-start) for end>start (fractional
+  // bounds as in the i<end loop), else 0 (incl. NaN). Infinite count
+  // throws RangeError from Array constructor.
+  const count = end > start ? Math.ceil(end - start) : 0;
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) result[i] = start + i;
   return result;
 };
 
