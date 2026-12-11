@@ -148,10 +148,24 @@ export const zip = <Types extends unknown[]>(
   args: { [K in keyof Types]: Types[K][] },
 ): ({
   [K in keyof Types]: Types[K];
-})[] =>
-  range(0, Math.min(...args.map(length))).map((i) =>
-    args.map((arr) => arr[i]) as { [K in keyof Types]: Types[K] }
-  );
+})[] => {
+  // Length phase unchanged (args.map(length) + Math.min(...)): all
+  // lengths read/coerced as before (NaN->0 rows, fractional->ceil).
+  // Deviations: zip([]) now [] (was nonterminating: Math.min()=Infinity);
+  // infinite min length now throws RangeError on preallocation (was hang).
+  if (args.length === 0) return [];
+  const minLen = Math.min(...args.map(length));
+  const rowCount = minLen > 0 ? Math.ceil(minLen) : 0;
+  const rows = new Array(rowCount);
+  for (let i = 0; i < rowCount; i++) {
+    const row = new Array(args.length);
+    for (let j = 0; j < args.length; j++) {
+      row[j] = args[j][i];
+    }
+    rows[i] = row;
+  }
+  return rows;
+};
 
 const compareArrays = <T extends Comparable>(a: T[], b: T[]) => {
   for (const [x, y] of zip([a, b])) {
