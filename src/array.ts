@@ -16,16 +16,16 @@ export const anymap =
   <F extends Func>(f: F) =>
   (xs: ParamOf<F>[]): true extends IsAsync<F> ? Promise<boolean>
     : boolean => {
-    const promises = [];
-    for (const x of xs) {
-      const result = f(x);
+    let promises: Promise<unknown>[] | null = null;
+    for (let i = 0; i < xs.length; i++) {
+      const result = f(xs[i]);
       if (isPromise(result)) {
-        promises.push(result);
+        (promises ??= []).push(result);
         // @ts-expect-error cannot infer
       } else if (result) return true;
     }
     // @ts-expect-error cannot infer
-    return (promises.length) ? firstTrue(promises) : false;
+    return promises ? firstTrue(promises) : false;
   };
 
 /** True if any element is truthy.
@@ -39,16 +39,16 @@ export const allmap =
   <F extends Func>(f: F) =>
   (xs: ParamOf<F>[]): true extends IsAsync<F> ? Promise<boolean>
     : boolean => {
-    const promises = [];
-    for (const x of xs) {
-      const result = f(x);
+    let promises: Promise<unknown>[] | null = null;
+    for (let i = 0; i < xs.length; i++) {
+      const result = f(xs[i]);
       if (isPromise(result)) {
-        promises.push(result);
+        (promises ??= []).push(result);
         // @ts-expect-error cannot infer
       } else if (!result) return false;
     }
     // @ts-expect-error cannot infer
-    return !promises.length ||
+    return !promises ||
       firstTrue(promises.map((x) => x.then((x) => !x))).then((x) => !x);
   };
 

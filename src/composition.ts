@@ -1,7 +1,7 @@
 import { reverse } from "./array.ts";
 import type { ComposeMany } from "./composeTyping.ts";
 import { isPromise } from "./promise.ts";
-import { currentLocation } from "./trace.ts";
+import { locationFromError } from "./trace.ts";
 import type {
   AnyAsync,
   Func,
@@ -65,7 +65,7 @@ const pipeWithoutStack = <Fs extends Func[]>(
   }) as Pipeline<Fs>;
 
 // deno-lint-ignore no-explicit-any
-const augmentAndRethrowException = (location: string) => (e: any): never => {
+const augmentAndRethrowException = (location: string, e: any): never => {
   if (e === undefined || e === null) {
     console.error(`${e} error within ${location}`);
     throw e;
@@ -94,19 +94,33 @@ const augmentAndRethrowException = (location: string) => (e: any): never => {
 
 /** Wrap a function to annotate thrown errors with call-site location. */
 export const errorBoundry = <F extends Func>(f: F): F => {
-  const location = currentLocation(4);
-  return ((...x): ReturnType<F> => {
+  // Capture Error lazily; stack string formatting runs only if an error occurs.
+  const creationError = new Error();
+  let location: string | undefined;
+  const handleError = (e: unknown): never =>
+    augmentAndRethrowException(
+      location ??= locationFromError(creationError, 3),
+      e,
+    );
+  return (function (a?: unknown): ReturnType<F> {
     try {
-      const result = f(...x);
+      let result: unknown;
+      if (arguments.length === 1) {
+        result = f(a);
+      } else {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        result = f(...args);
+      }
       return (isPromise(result)
-        ? (result.catch(augmentAndRethrowException(location)) as ReturnType<F>)
+        ? (result.catch(handleError) as ReturnType<F>)
         : result) as ReturnType<F>;
     } catch (e) {
-      augmentAndRethrowException(location)(e);
+      handleError(e);
     }
     // Unreachable, but helps TS understand control flow
     return undefined as never as ReturnType<F>;
-  }) as F;
+  }) as unknown as F;
 };
 
 /** Pipe functions left-to-right; errors get augmented with stack info. */
@@ -145,10 +159,17 @@ export const before = <T>(f1: (...args: unknown[]) => T) =>
 export const complement = <F extends Func>(
   f: F,
 ): (...x: Parameters<F>) => boolean =>
-  errorBoundry((...x: Parameters<F>): boolean | Promise<boolean> => {
-    const result = f(...x);
+  errorBoundry(function (a?: unknown): boolean | Promise<boolean> {
+    let result: unknown;
+    if (arguments.length === 1) {
+      result = f(a);
+    } else {
+      const args = new Array(arguments.length);
+      for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+      result = f(...args);
+    }
     return isPromise(result) ? result.then((v) => !v) : !result;
-  }) as (...x: Parameters<F>) => boolean;
+  }) as unknown as (...x: Parameters<F>) => boolean;
 
 /** Run a side-effect, return the original input (works with async). */
 export const sideEffect =

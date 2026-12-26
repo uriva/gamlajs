@@ -1,6 +1,14 @@
 import { assertEquals } from "@std/assert";
 import { pipe } from "./composition.ts";
-import { alljuxt, anyjuxt, juxt, juxtCat, pairRight, stack } from "./juxt.ts";
+import {
+  alljuxt,
+  anyjuxt,
+  juxt,
+  juxtCat,
+  pairLeft,
+  pairRight,
+  stack,
+} from "./juxt.ts";
 import { map } from "./map.ts";
 import { multiply } from "./math.ts";
 import { not } from "./operator.ts";
@@ -154,3 +162,101 @@ const _ = async () => {
     (x: number) => [x, x],
   )(1);
 };
+
+Deno.test("pairLeft sync and async", async () => {
+  assertEquals(pairLeft((x: number) => x * 2)(5), [10, 5]);
+  assertEquals(await pairLeft((x: number) => wrapPromise(x * 2))(5), [10, 5]);
+});
+
+Deno.test("anyjuxt and alljuxt arities, nesting, multi-arg, and mixed async", async () => {
+  // 0..6 predicates (exercises unrolled 0..5 and loop 6+)
+  const eq = (n: number) => (x: number) => x === n;
+  const neq = (n: number) => (x: number) => x !== n;
+  assertEquals((anyjuxt() as () => boolean)(), false);
+  assertEquals((alljuxt() as () => boolean)(), true);
+  assertEquals(anyjuxt(eq(1))(1), true);
+  assertEquals(anyjuxt(eq(1))(2), false);
+  assertEquals(alljuxt(neq(1))(2), true);
+  assertEquals(alljuxt(neq(1))(1), false);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3))(3), true);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3))(4), false);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3), eq(4))(4), true);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3), eq(4), eq(5))(5), true);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3), eq(4), eq(5), eq(6))(6), true);
+  assertEquals(anyjuxt(eq(1), eq(2), eq(3), eq(4), eq(5), eq(6))(7), false);
+  assertEquals(
+    alljuxt(neq(1), neq(2), neq(3), neq(4), neq(5), neq(6))(7),
+    true,
+  );
+  assertEquals(
+    alljuxt(neq(1), neq(2), neq(3), neq(4), neq(5), neq(6))(6),
+    false,
+  );
+
+  // Nested flattening + multi-arg (including Array.prototype.every's 3 args)
+  const nestedAny = anyjuxt(
+    anyjuxt(eq(1), eq(2)),
+    anyjuxt(eq(3), eq(4)),
+    eq(5),
+  );
+  assertEquals([1, 3, 5].every(nestedAny), true);
+  assertEquals([1, 6].every(nestedAny), false);
+
+  const multiAny = anyjuxt(
+    (a: number, b: number) => a + b === 10,
+    (a: number, b: number) => a * b === 20,
+  );
+  assertEquals(multiAny(4, 5), true);
+  assertEquals(multiAny(1, 2), false);
+
+  const multiAll = alljuxt(
+    (a: number, _b: number) => a > 0,
+    (a: number, b: number) => b > a,
+  );
+  assertEquals(multiAll(2, 5), true);
+  assertEquals(multiAll(5, 2), false);
+
+  // Mixed sync + async short-circuiting and resolution
+  assertEquals(
+    anyjuxt(
+      (x: number) => wrapPromise(x === 99),
+      (x: number) => x === 1,
+    )(1) as unknown as boolean,
+    true,
+  );
+  assertEquals(
+    await anyjuxt(
+      (x: number) => wrapPromise(x === 2),
+      (x: number) => x === 99,
+    )(2),
+    true,
+  );
+  assertEquals(
+    await anyjuxt(
+      (x: number) => wrapPromise(x === 99),
+      (x: number) => wrapPromise(x === 98),
+    )(2),
+    false,
+  );
+  assertEquals(
+    alljuxt(
+      (x: number) => wrapPromise(x > 0),
+      (x: number) => x > 10,
+    )(5) as unknown as boolean,
+    false,
+  );
+  assertEquals(
+    await alljuxt(
+      (x: number) => wrapPromise(x > 0),
+      (x: number) => x < 10,
+    )(5),
+    true,
+  );
+  assertEquals(
+    await alljuxt(
+      (x: number) => x > 0,
+      (x: number) => wrapPromise(x > 10),
+    )(5),
+    false,
+  );
+});

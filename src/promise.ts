@@ -11,7 +11,9 @@ export const wrapPromise = <T>(x: T): Promise<T> => Promise.resolve(x);
 
 /** Type guard for Promise-like values. */
 export const isPromise = (x: unknown): x is Promise<unknown> => {
-  if (x == null) return false;
+  if (x === null || (typeof x !== "object" && typeof x !== "function")) {
+    return false;
+  }
   const obj = x as { then?: unknown; catch?: unknown; finally?: unknown };
   return typeof obj.then === "function" && typeof obj.catch === "function" &&
     typeof obj.finally === "function";

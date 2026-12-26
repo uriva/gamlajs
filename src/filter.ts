@@ -64,11 +64,11 @@ export const find = <F extends Func>(
 ) =>
 (xs: ParamOf<F>[]): true extends IsAsync<F> ? Promise<ParamOf<F> | undefined>
   : ParamOf<F> | undefined => {
-  const asyncResults: Promise<ParamOf<F>>[] = [];
+  let asyncResults: Promise<ParamOf<F>>[] | null = null;
   for (const x of xs) {
     const result = predicate(x);
     if (isPromise(result)) {
-      asyncResults.push(
+      (asyncResults ??= []).push(
         result.then((predicateResult) =>
           new Promise((resolve, reject) =>
             predicateResult ? resolve(x) : reject(new Error("failed check"))
@@ -78,9 +78,9 @@ export const find = <F extends Func>(
     } else if (result) return x;
   }
   // @ts-ignore ts cannot reason about this. error only in node not in deno.
-  return asyncResults.length
+  return asyncResults
     ? Promise.any(asyncResults).catch(() => undefined)
-    // @ts-ignore ts cannot reason about this. error only in deno not in node.
+    // @ts-ignore ts cannot reason about this. error only in node not in deno.
     : undefined;
 };
 

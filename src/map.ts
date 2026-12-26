@@ -52,12 +52,12 @@ export const each = <F extends UnaryFnUntyped>(f: F) =>
 (
   xs: Parameters<F>[0][],
 ): true extends IsAsync<F> ? Promise<void> : void => {
-  const results = [];
+  let results: Promise<unknown>[] | null = null;
   for (const x of xs) {
     const result = f(x);
-    if (isPromise(result)) results.push(result);
+    if (isPromise(result)) (results ??= []).push(result);
   }
-  if (results.length) {
+  if (results) {
     return Promise.all(results).then() as unknown as true extends IsAsync<F>
       ? Promise<void>
       : void;

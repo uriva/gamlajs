@@ -35,11 +35,13 @@ export const juxt =
     ...fs: CompatibleInputs<Fs, Args>
   ) =>
   (...x: Args): JuxtOutput<Fs> => {
-    const result = [];
+    const len = fs.length;
+    const result = new Array(len);
     let anyAsync = false;
-    for (const f of fs) {
-      result.push(f(...x));
-      anyAsync = anyAsync || isPromise(result[result.length - 1]);
+    for (let i = 0; i < len; i++) {
+      const r = fs[i](...x);
+      result[i] = r;
+      if (!anyAsync && isPromise(r)) anyAsync = true;
     }
     // @ts-expect-error reason=ts does not understand me :_(
     return anyAsync ? Promise.all(result) : result;
@@ -48,12 +50,20 @@ export const juxt =
 type PairOut<A, R> = R extends Promise<infer PR> ? Promise<[A, PR]> : [A, R];
 
 /** Pair input with f(input) on the right. */
-export const pairRight = <A, R>(f: (a: A) => R) => (a: A): PairOut<A, R> =>
-  juxt(identity<A>, f)(a) as unknown as PairOut<A, R>;
+export const pairRight = <A, R>(f: (a: A) => R) => (a: A): PairOut<A, R> => {
+  const r = f(a);
+  return (isPromise(a) || isPromise(r)
+    ? Promise.all([a, r])
+    : [a, r]) as unknown as PairOut<A, R>;
+};
 
 /** Pair f(input) with input on the right. */
-export const pairLeft = <A, R>(f: (a: A) => R) => (a: A): PairOut<A, R> =>
-  juxt(f, identity<A>)(a) as unknown as PairOut<A, R>;
+export const pairLeft = <A, R>(f: (a: A) => R) => (a: A): PairOut<A, R> => {
+  const r = f(a);
+  return (isPromise(r) || isPromise(a)
+    ? Promise.all([r, a])
+    : [r, a]) as unknown as PairOut<A, R>;
+};
 
 /** Map an array of inputs by a parallel array of functions. */
 export const stack = <Functions extends Func[]>(
@@ -99,22 +109,180 @@ export const juxtCat = <
   // @ts-expect-error too complex
   pipe(juxt(...fs), concat);
 
+const ANYJUXT_FS = Symbol("gamla.anyjuxt");
+const ALLJUXT_FS = Symbol("gamla.alljuxt");
+
+const flattenTagged = (fs: Func[], tag: symbol): Func[] => {
+  const flat: Func[] = [];
+  for (const f of fs) {
+    const inner = (f as unknown as Record<symbol, Func[] | undefined>)[tag];
+    if (inner) flat.push(...inner);
+    else flat.push(f);
+  }
+  return flat;
+};
+
+// Build a short-circuiting sync/async predicate combinator (anyjuxt/alljuxt).
+// Unrolling small arities on the unary fast-path keeps predicate call sites
+// monomorphic so V8 can inline them; multi-arg and async fall back cleanly.
+const makeJuxtPredicate = (
+  rawFs: Func[],
+  tag: symbol,
+  shortOn: boolean,
+  resolveAsync: (promises: Promise<unknown>[]) => Promise<boolean>,
+): Func => {
+  const flat = flattenTagged(rawFs, tag);
+  const len = flat.length;
+
+  const asyncTail = (
+    firstPromise: Promise<unknown>,
+    start: number,
+    args: unknown[],
+  ): boolean | Promise<boolean> => {
+    const promises: Promise<unknown>[] = [firstPromise];
+    for (let i = start; i < len; i++) {
+      const r = flat[i](...args);
+      if (isPromise(r)) promises.push(r);
+      else if (Boolean(r) === shortOn) return shortOn;
+    }
+    return resolveAsync(promises);
+  };
+
+  const runMulti = (args: unknown[]): boolean | Promise<boolean> => {
+    for (let i = 0; i < len; i++) {
+      const r = flat[i](...args);
+      if (isPromise(r)) return asyncTail(r, i + 1, args);
+      if (Boolean(r) === shortOn) return shortOn;
+    }
+    return !shortOn;
+  };
+
+  let fn: Func;
+  if (len === 0) {
+    fn = () => !shortOn;
+  } else if (len === 1) {
+    const f0 = flat[0];
+    fn = function (a?: unknown) {
+      if (arguments.length !== 1) {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        return runMulti(args);
+      }
+      const r = f0(a);
+      return isPromise(r) ? asyncTail(r, 1, [a]) : Boolean(r);
+    };
+  } else if (len === 2) {
+    const [f0, f1] = flat;
+    fn = function (a?: unknown) {
+      if (arguments.length !== 1) {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        return runMulti(args);
+      }
+      let r = f0(a);
+      if (isPromise(r)) return asyncTail(r, 1, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f1(a);
+      return isPromise(r) ? asyncTail(r, 2, [a]) : Boolean(r);
+    };
+  } else if (len === 3) {
+    const [f0, f1, f2] = flat;
+    fn = function (a?: unknown) {
+      if (arguments.length !== 1) {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        return runMulti(args);
+      }
+      let r = f0(a);
+      if (isPromise(r)) return asyncTail(r, 1, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f1(a);
+      if (isPromise(r)) return asyncTail(r, 2, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f2(a);
+      return isPromise(r) ? asyncTail(r, 3, [a]) : Boolean(r);
+    };
+  } else if (len === 4) {
+    const [f0, f1, f2, f3] = flat;
+    fn = function (a?: unknown) {
+      if (arguments.length !== 1) {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        return runMulti(args);
+      }
+      let r = f0(a);
+      if (isPromise(r)) return asyncTail(r, 1, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f1(a);
+      if (isPromise(r)) return asyncTail(r, 2, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f2(a);
+      if (isPromise(r)) return asyncTail(r, 3, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f3(a);
+      return isPromise(r) ? asyncTail(r, 4, [a]) : Boolean(r);
+    };
+  } else if (len === 5) {
+    const [f0, f1, f2, f3, f4] = flat;
+    fn = function (a?: unknown) {
+      if (arguments.length !== 1) {
+        const args = new Array(arguments.length);
+        for (let i = 0; i < args.length; i++) args[i] = arguments[i];
+        return runMulti(args);
+      }
+      let r = f0(a);
+      if (isPromise(r)) return asyncTail(r, 1, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f1(a);
+      if (isPromise(r)) return asyncTail(r, 2, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f2(a);
+      if (isPromise(r)) return asyncTail(r, 3, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f3(a);
+      if (isPromise(r)) return asyncTail(r, 4, [a]);
+      if (Boolean(r) === shortOn) return shortOn;
+      r = f4(a);
+      return isPromise(r) ? asyncTail(r, 5, [a]) : Boolean(r);
+    };
+  } else {
+    fn = (...xs: unknown[]) => runMulti(xs);
+  }
+
+  (fn as unknown as Record<symbol, Func[]>)[tag] = flat;
+  return fn;
+};
+
 /** True if all functions return truthy for the same args. */
 export const alljuxt = <Fs extends Func[]>(
   ...fs: Fs
-) =>
-(
+): (
   ...xs: Parameters<Fs[0]>
-): Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean =>
-  // @ts-expect-error cannot infer
-  allmap((f) => f(...xs))(fs);
+) => Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean =>
+  makeJuxtPredicate(
+    fs,
+    ALLJUXT_FS,
+    false,
+    allmap(identity) as unknown as (
+      promises: Promise<unknown>[],
+    ) => Promise<boolean>,
+  ) as (
+    ...xs: Parameters<Fs[0]>
+  ) => Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean;
 
 /** True if any function returns truthy for the same args. */
 export const anyjuxt = <Fs extends Func[]>(
   ...fs: Fs
-) =>
-(
+): (
   ...xs: Parameters<Fs[0]>
-): Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean =>
-  // @ts-expect-error cannot infer
-  anymap((f) => f(...xs))(fs);
+) => Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean =>
+  makeJuxtPredicate(
+    fs,
+    ANYJUXT_FS,
+    true,
+    anymap(identity) as unknown as (
+      promises: Promise<unknown>[],
+    ) => Promise<boolean>,
+  ) as (
+    ...xs: Parameters<Fs[0]>
+  ) => Fs extends AnyAsync<Fs> ? Promise<boolean> : boolean;

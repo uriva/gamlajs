@@ -171,3 +171,29 @@ Deno.test("pipe augments DOMException without throwing getter error", () => {
     );
   }
 });
+
+Deno.test("pipe augments sync and async errors with creation-site location", async () => {
+  const syncPipe = pipe((_x: number) => {
+    throw new Error("sync boom");
+  });
+  let syncErr: Error | undefined;
+  try {
+    syncPipe(1);
+  } catch (e) {
+    syncErr = e as Error;
+  }
+  assertEquals(syncErr?.message.includes("sync boom"), true);
+  assertEquals(syncErr?.message.includes("composition.test.ts:"), true);
+
+  const asyncPipe = pipe((_x: number) =>
+    Promise.reject(new Error("async boom"))
+  );
+  let asyncErr: Error | undefined;
+  try {
+    await asyncPipe(1);
+  } catch (e) {
+    asyncErr = e as Error;
+  }
+  assertEquals(asyncErr?.message.includes("async boom"), true);
+  assertEquals(asyncErr?.message.includes("composition.test.ts:"), true);
+});
