@@ -1,7 +1,3 @@
-import { filter } from "./filter.ts";
-import { juxt } from "./juxt.ts";
-import { length } from "./array.ts";
-import { pipe } from "./composition.ts";
 // Indexed loop: xs[i] reads in order, left-to-right += accumulation.
 /** Sum an array of numbers. @example sum([1,2,3]) // 6 */
 export const sum = (xs: number[]): number => {
@@ -27,8 +23,11 @@ export const randomInt = (maxInclusive: number): number =>
  * @example
  * rate(x => x > 0)([1,-1,2]) // 2/3
  */
-export const rate = <T>(f: (x: T) => boolean): (xs: T[]) => number =>
-  pipe(
-    juxt(pipe(filter(f), length), length),
-    ([x, y]: [number, number]) => x / y,
-  );
+export const rate =
+  <T>(f: (x: T) => boolean): (xs: T[]) => number => (xs: T[]): number => {
+    let matches = 0;
+    for (let i = 0; i < xs.length; i++) {
+      if (f(xs[i])) matches++;
+    }
+    return matches / xs.length;
+  };

@@ -134,3 +134,44 @@ Deno.test("sequentialMap processes items sequentially", async () => {
   await sequentialTracker([1, 2, 3]);
   assertEquals(processOrder, [1, 2, 3]);
 });
+
+Deno.test("mixed sync/async valMap, keyMap, valFilter, keyFilter, and applySpec", async () => {
+  assertEquals(
+    await valMap((x: number) => x % 2 === 0 ? wrapPromise(x * 10) : x + 1)({
+      a: 1,
+      b: 2,
+      c: 3,
+      d: 4,
+    }),
+    { a: 2, b: 20, c: 4, d: 40 },
+  );
+  assertEquals(
+    await keyMap((k: string) => k === "b" ? wrapPromise("B") : k.toUpperCase())(
+      { a: 1, b: 2, c: 3 },
+    ),
+    { A: 1, B: 2, C: 3 },
+  );
+  assertEquals(
+    await valFilter((x: number) => x === 2 ? wrapPromise(true) : x > 2)({
+      a: 1,
+      b: 2,
+      c: 3,
+    }),
+    { b: 2, c: 3 },
+  );
+  assertEquals(
+    await keyFilter((k: string) => k === "b" ? wrapPromise(true) : k === "c")({
+      a: 1,
+      b: 2,
+      c: 3,
+    }),
+    { b: 2, c: 3 },
+  );
+  assertEquals(
+    await applySpec({
+      sync: (x: number, y: number) => x + y,
+      arr: [(x: number) => wrapPromise(x * 2), (_x: number, y: number) => y],
+    })(3, 4),
+    { sync: 7, arr: [6, 4] },
+  );
+});

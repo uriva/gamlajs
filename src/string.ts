@@ -39,17 +39,19 @@ export const trimWhitespace = (x: string): string => x.trim();
  * @example
  * trim(['/'])('/path/') // 'path'
  */
-export const trim = (characters: string[]) => (str: string): string => {
+export const trim = (characters: string[]): (str: string) => string => {
   const charactersSet = new Set(characters);
-  let start = 0;
-  while (start < str.length && charactersSet.has(str[start])) {
-    start += 1;
-  }
-  let end = str.length - 1;
-  while (end >= start && charactersSet.has(str[end])) {
-    end -= 1;
-  }
-  return str.slice(start, end + 1);
+  return (str: string): string => {
+    let start = 0;
+    while (start < str.length && charactersSet.has(str[start])) {
+      start += 1;
+    }
+    let end = str.length - 1;
+    while (end >= start && charactersSet.has(str[end])) {
+      end -= 1;
+    }
+    return str.slice(start, end + 1);
+  };
 };
 
 /** Test a regular expression against a string. */

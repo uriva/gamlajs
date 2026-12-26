@@ -1,5 +1,5 @@
-import { assertEquals } from "@std/assert";
-import { cond, ifElse, unless, when } from "./conditional.ts";
+import { assertEquals, assertThrows } from "@std/assert";
+import { cond, ifElse, lazyCond, unless, when } from "./conditional.ts";
 import { pipe } from "./index.ts";
 import { wrapPromise } from "./promise.ts";
 
@@ -90,3 +90,51 @@ const _ = async () => {
 ((_: string) => {})(
   ifElse((x: number) => x === 2, (_: number) => "hi", (_: number) => "bye")(2),
 );
+
+Deno.test("cond mixed async priority and multi-arg", async () => {
+  const fn = cond([
+    [(x: number) => wrapPromise(x > 5), () => "first"],
+    [(x: number) => x > 0, () => "second"],
+  ]);
+  assertEquals(await fn(10), "first");
+  assertEquals(await fn(3), "second");
+
+  const multi = cond([
+    [(a: number, b: number) => a > b, (a: number, b: number) => a - b],
+    [(_a: number, _b: number) => true, (a: number, b: number) => b - a],
+  ]);
+  assertEquals(multi(7, 2), 5);
+  assertEquals(multi(2, 7), 5);
+});
+
+Deno.test("lazyCond short-circuits sync and async and throws on fallthrough", async () => {
+  const calls: number[] = [];
+  const fn = lazyCond([
+    [
+      (x: number) => {
+        calls.push(1);
+        return wrapPromise(x === 1);
+      },
+      () => "one",
+    ],
+    [
+      (x: number) => {
+        calls.push(2);
+        return x === 2;
+      },
+      () => "two",
+    ],
+    [
+      (_x: number) => {
+        calls.push(3);
+        return true;
+      },
+      () => "three",
+    ],
+  ]);
+  assertEquals(await fn(2), "two");
+  assertEquals(calls, [1, 2]);
+
+  const noDefault = lazyCond([[(x: number) => x > 10, (x: number) => x]]);
+  assertThrows(() => noDefault(1));
+});

@@ -167,8 +167,9 @@ export const zip = <Types extends unknown[]>(
 };
 
 const compareArrays = <T extends Comparable>(a: T[], b: T[]) => {
-  for (const [x, y] of zip([a, b])) {
-    const result = comparator(x, y);
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const result = comparator(a[i], b[i]);
     if (result) return result;
   }
   return 0;
@@ -276,8 +277,14 @@ export const enumerate = <T>(xs: T[]): [number, T][] =>
 /** Sliding windows of length l.
  * @example slidingWindow(2)([1,2,3]) // [[1,2],[2,3]]
  */
-export const slidingWindow = <T>(l: number) => (xs: T[]): T[][] =>
-  xs.flatMap((_, i) => (i <= xs.length - l ? [xs.slice(i, i + l)] : []));
+export const slidingWindow = <T>(l: number) => (xs: T[]): T[][] => {
+  const limit = xs.length - l;
+  if (limit < 0) return [];
+  const count = Math.min(xs.length, limit + 1);
+  const out = new Array<T[]>(count);
+  for (let i = 0; i < count; i++) out[i] = xs.slice(i, i + l);
+  return out;
+};
 
 /** Append element to end.
  * @example append(3)([1,2]) // [1,2,3]

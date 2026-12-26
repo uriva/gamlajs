@@ -1,8 +1,8 @@
-import { head, second, wrapArray } from "./array.ts";
-import { applyTo, identity, pipe } from "./composition.ts";
+import { head } from "./array.ts";
+import { pipe } from "./composition.ts";
 import { filter } from "./filter.ts";
-import { stack } from "./juxt.ts";
 import { map } from "./map.ts";
+import { isPromise } from "./promise.ts";
 import { reduce } from "./reduce.ts";
 import type {
   AsyncFunction as _AsyncFunction,
@@ -57,8 +57,15 @@ export const groupByReduce = <T, S, K extends Primitive>(
   reducer: Reducer<T, S>,
   initial: () => S,
 ): (_: T[]) => Record<K, S> =>
-  // @ts-expect-error reason: TODO - fix typing
-  groupByManyReduce(pipe(key, wrapArray), reducer, initial);
+(it: T[]): Record<K, S> => {
+  const result = {} as Record<K, S>;
+  for (let i = 0; i < it.length; i++) {
+    const x = it[i];
+    const k = key(x);
+    result[k] = reducer(k in result ? result[k] : initial(), x);
+  }
+  return result;
+};
 
 /** Group by multiple keys into arrays. */
 export const groupByMany = <T, K extends Primitive>(
@@ -84,8 +91,14 @@ export const addEntry =
 export const groupBy = <T, K extends Primitive>(
   f: Unary<T, K>,
 ): (xs: T[]) => Record<K, T[]> =>
-  // @ts-expect-error reason: TODO - fix typing
-  groupByMany<T, K>(pipe(f, wrapArray));
+  groupByReduce<T, T[], K>(
+    f,
+    (s: T[], x: T) => {
+      s.push(x);
+      return s;
+    },
+    () => [],
+  );
 
 type Node = Primitive;
 type Edge = [Node, Node];
@@ -151,43 +164,158 @@ type EntryFilter<F extends Func, Key extends RecordKey, Value> = (
 ) => true extends IsAsync<F> ? Awaited<Record<Key, Value>>
   : Record<Key, Value>;
 
+const mapRecordEntries = (
+  keys: string[],
+  valueAt: (i: number) => unknown,
+): Record<string, unknown> | Promise<Record<string, unknown>> => {
+  const out: Record<string, unknown> = {};
+  let promises: [number, Promise<unknown>][] | null = null;
+  for (let i = 0; i < keys.length; i++) {
+    const v = valueAt(i);
+    if (isPromise(v)) {
+      (promises ??= []).push([i, v]);
+    } else {
+      out[keys[i]] = v;
+    }
+  }
+  if (!promises) return out;
+  return Promise.all(promises.map(([, p]) => p)).then((resolved) => {
+    const ordered: Record<string, unknown> = {};
+    let pi = 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      ordered[k] = pi < promises!.length && promises![pi][0] === i
+        ? resolved[pi++]
+        : out[k];
+    }
+    return ordered;
+  });
+};
+
+const filterRecord = (
+  obj: Record<string, unknown>,
+  checkEntry: (key: string, val: unknown) => unknown,
+): Record<string, unknown> | Promise<Record<string, unknown>> => {
+  const keys = Object.keys(obj);
+  const result: Record<string, unknown> = {};
+  let checks: unknown[] | null = null;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = obj[k];
+    const keep = checkEntry(k, v);
+    if (checks === null && !isPromise(keep)) {
+      if (keep) result[k] = v;
+    } else {
+      if (checks === null) {
+        checks = new Array(keys.length);
+        for (let j = 0; j < i; j++) checks[j] = keys[j] in result;
+      }
+      checks[i] = keep;
+    }
+  }
+  if (checks === null) return result;
+  return Promise.all(checks).then((resolved) => {
+    const out: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      if (resolved[i]) out[keys[i]] = obj[keys[i]];
+    }
+    return out;
+  });
+};
+
 /** Filter object by value predicate. */
 export const valFilter = <Key extends RecordKey, F extends Func>(
   f: F,
-): EntryFilter<F, Key, ParamOf<F>> => entryFilter(pipe(second, f));
+): EntryFilter<F, Key, ParamOf<F>> =>
+  ((obj: Record<string, unknown>) =>
+    filterRecord(obj, (_k, v) => f(v))) as unknown as EntryFilter<
+      F,
+      Key,
+      ParamOf<F>
+    >;
 
 /** Filter object by key predicate. */
 export const keyFilter = <Value, F extends Func>(
   f: F,
-): EntryFilter<F, ParamOf<F>, Value> => entryFilter(pipe(head, f));
+): EntryFilter<F, ParamOf<F>, Value> =>
+  ((obj: Record<string, unknown>) =>
+    filterRecord(obj, (k) => f(k))) as unknown as EntryFilter<
+      F,
+      ParamOf<F>,
+      Value
+    >;
 
 /** Map values in an object. */
 export const valMap = <Key extends RecordKey, OldValue, NewValue>(
   f: (old: OldValue) => NewValue | ((old: OldValue) => Promise<NewValue>),
 ): EntryMap<typeof f, Key, OldValue, Key, NewValue> =>
-  entryMap(stack(identity, f));
+  ((obj: Record<string, OldValue>) => {
+    const keys = Object.keys(obj);
+    return mapRecordEntries(keys, (i) => f(obj[keys[i]]));
+  }) as unknown as EntryMap<typeof f, Key, OldValue, Key, NewValue>;
 
 /** Map keys in an object. */
 export const keyMap = <Value, F extends Func>(
   f: F,
 ): EntryMap<F, ParamOf<F>, Value, ReturnTypeUnwrapped<F>, Value> =>
-  entryMap(stack(f, identity));
+  ((obj: Record<string, Value>) => {
+    const keys = Object.keys(obj);
+    const mappedKeys = new Array<unknown>(keys.length);
+    let anyPromise = false;
+    for (let i = 0; i < keys.length; i++) {
+      const nk = f(keys[i]);
+      mappedKeys[i] = nk;
+      if (!anyPromise && isPromise(nk)) anyPromise = true;
+    }
+    const build = (resolved: unknown[]) => {
+      const out: Record<string, Value> = {};
+      for (let i = 0; i < keys.length; i++) {
+        out[resolved[i] as string] = obj[keys[i]];
+      }
+      return out;
+    };
+    return anyPromise ? Promise.all(mappedKeys).then(build) : build(mappedKeys);
+  }) as unknown as EntryMap<
+    F,
+    ParamOf<F>,
+    Value,
+    ReturnTypeUnwrapped<F>,
+    Value
+  >;
 
 // Record is untyped but it should have a recursive definition.
 type Tree<Terminal> = Terminal | Tree<Terminal>[] | Record<Primitive, unknown>;
 
 /** Recursively map terminal values within an object/array tree. */
-export const mapTerminals =
-  <Terminal extends (string | boolean | number | Func)>(
-    terminalMapper: (_: Terminal) => unknown,
-  ) =>
-  (obj: Tree<Terminal>): Tree<unknown> =>
-    Array.isArray(obj)
-      ? map(mapTerminals(terminalMapper))(obj)
-      : typeof obj === "object" && !(obj instanceof Function)
-      // @ts-expect-error too complicated
-      ? valMap(mapTerminals(terminalMapper))(obj)
-      : terminalMapper(obj as Terminal);
+export const mapTerminals = <
+  Terminal extends (string | boolean | number | Func),
+>(
+  terminalMapper: (_: Terminal) => unknown,
+): (obj: Tree<Terminal>) => Tree<unknown> => {
+  const walk = (obj: Tree<Terminal>): Tree<unknown> => {
+    if (Array.isArray(obj)) {
+      const len = obj.length;
+      const out = new Array<Tree<unknown>>(len);
+      let anyPromise = false;
+      for (let i = 0; i < len; i++) {
+        const v = walk(obj[i]);
+        out[i] = v;
+        if (!anyPromise && isPromise(v)) anyPromise = true;
+      }
+      return (anyPromise ? Promise.all(out) : out) as Tree<unknown>;
+    }
+    if (obj !== null && typeof obj === "object" && !(obj instanceof Function)) {
+      const rec = obj as Record<string, Tree<Terminal>>;
+      const keys = Object.keys(rec);
+      return mapRecordEntries(
+        keys,
+        (i) => walk(rec[keys[i]]),
+      ) as unknown as Tree<unknown>;
+    }
+    return terminalMapper(obj as Terminal) as Tree<unknown>;
+  };
+  return walk;
+};
 
 type Awaited<T> = T extends PromiseLike<infer U> ? U : T;
 
@@ -208,11 +336,40 @@ type IsAsyncSpec<T> = {
 type FinalSpecType<T> = IsAsyncSpec<T> extends true ? Promise<SpecType<T>>
   : SpecType<T>;
 
+const compileSpec = (node: unknown): (args: unknown[]) => unknown => {
+  if (Array.isArray(node)) {
+    const items = node.map(compileSpec);
+    const len = items.length;
+    return (args) => {
+      const out = new Array(len);
+      let anyPromise = false;
+      for (let i = 0; i < len; i++) {
+        const v = items[i](args);
+        out[i] = v;
+        if (!anyPromise && isPromise(v)) anyPromise = true;
+      }
+      return anyPromise ? Promise.all(out) : out;
+    };
+  }
+  if (node !== null && typeof node === "object") {
+    const keys = Object.keys(node);
+    const fns = keys.map((k) =>
+      compileSpec((node as Record<string, unknown>)[k])
+    );
+    return (args) => mapRecordEntries(keys, (i) => fns[i](args));
+  }
+  const fn = node as Func;
+  return (args) => args.length === 1 ? fn(args[0]) : fn(...args);
+};
+
 /** Build a function from a spec tree of functions. */
-export const applySpec =
-  <T>(spec: T) => (...args: unknown[]): FinalSpecType<T> =>
-    // @ts-expect-error too to bother.
-    mapTerminals(applyTo(...args))(spec);
+export const applySpec = <T>(
+  spec: T,
+): (...args: unknown[]) => FinalSpecType<T> => {
+  const run = compileSpec(spec);
+  return (...args: unknown[]): FinalSpecType<T> =>
+    run(args) as FinalSpecType<T>;
+};
 
 /** Map over array with async function sequentially. */
 export const sequentialMap =
