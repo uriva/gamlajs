@@ -57,42 +57,42 @@ export const batch = <
 ): (
   input: TaskInput,
 ) => Promise<ElementOf<Output>> => {
-  const keyToTasks: Record<TaskKey, Task<TaskInput, Output>[]> = {} as Record<
-    TaskKey,
-    Task<TaskInput, Output>[]
-  >;
+  const keyToTasks = new Map<TaskKey, Task<TaskInput, Output>[]>();
 
   type Timeout = ReturnType<typeof setTimeout>;
 
-  const keyToTimeout: Record<TaskKey, Timeout> = {} as Record<TaskKey, Timeout>;
+  const keyToTimeout = new Map<TaskKey, Timeout>();
 
   const clearAndExecute = (key: TaskKey) => {
+    const tasks = keyToTasks.get(key);
+    clearTimeout(keyToTimeout.get(key));
+    keyToTimeout.delete(key);
+    keyToTasks.delete(key);
     // @ts-expect-error not sure what's wrong here
-    executeTasks(execute)(keyToTasks[key]);
-    clearTimeout(keyToTimeout[key]);
-    delete keyToTimeout[key];
-    delete keyToTasks[key];
+    if (tasks) executeTasks(execute)(tasks);
   };
 
   return (input: TaskInput): Promise<ElementOf<Output>> =>
     new Promise((resolve, reject) => {
       const key = keyFn(input);
-      keyToTasks[key] = [
-        ...((keyToTasks[key] || []) as Task<TaskInput, Output>[]),
-        { resolve, reject, input },
-      ] as Task<TaskInput, Output>[];
+      const tasks = [...(keyToTasks.get(key) ?? []), {
+        resolve,
+        reject,
+        input,
+      }] as Task<TaskInput, Output>[];
+      keyToTasks.set(key, tasks);
       if (
         pipe(
           map(prop<Task<TaskInput, Output>>()("input")),
           condition,
-        )(keyToTasks[key])
+        )(tasks)
       ) {
         clearAndExecute(key);
       } else {
-        clearTimeout(keyToTimeout[key]);
-        keyToTimeout[key] = setTimeout(
-          () => clearAndExecute(key),
-          maxWaitMilliseconds,
+        clearTimeout(keyToTimeout.get(key));
+        keyToTimeout.set(
+          key,
+          setTimeout(() => clearAndExecute(key), maxWaitMilliseconds),
         );
       }
     });

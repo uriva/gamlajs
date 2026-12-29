@@ -3,8 +3,11 @@ import { head } from "./array.ts";
 import {
   addEntry,
   applySpec,
+  count,
   edgesToGraph,
   groupBy,
+  groupByMany,
+  groupByReduce,
   keyFilter,
   keyMap,
   mapTerminals,
@@ -173,5 +176,40 @@ Deno.test("mixed sync/async valMap, keyMap, valFilter, keyFilter, and applySpec"
       arr: [(x: number) => wrapPromise(x * 2), (_x: number, y: number) => y],
     })(3, 4),
     { sync: 7, arr: [6, 4] },
+  );
+});
+
+Deno.test("mapping helpers handle prototype-key inputs safely", async () => {
+  const grouped = groupByReduce(
+    (x: { k: string; v: number }) => x.k,
+    (acc: Record<string, number>, x) => {
+      acc.seen = x.v;
+      return acc;
+    },
+    () => ({}),
+  )([{ k: "__proto__", v: 1 }, { k: "toString", v: 2 }]);
+  assertEquals(({} as Record<string, unknown>).seen, undefined);
+  assertEquals(Object.hasOwn(grouped, "__proto__"), true);
+  assertEquals(grouped["toString"], { seen: 2 });
+
+  assertEquals(groupBy((x: string) => x)(["toString", "constructor"]), {
+    toString: ["toString"],
+    constructor: ["constructor"],
+  });
+  assertEquals(groupByMany((x: string) => [x])(["toString"]), {
+    toString: ["toString"],
+  });
+  assertEquals(count(["toString", "toString"]), { toString: 2 });
+  const mappedProto = keyMap(() => "__proto__")({ a: 1 }) as Record<
+    string,
+    number
+  >;
+  assertEquals(Object.hasOwn(mappedProto, "__proto__"), true);
+  assertEquals(Object.getPrototypeOf(mappedProto), Object.prototype);
+  assertEquals(
+    await keyFilter((k: string) =>
+      k === "asyncKey" ? wrapPromise(true) : false
+    )({ toString: 1, asyncKey: 2 }),
+    { asyncKey: 2 },
   );
 });

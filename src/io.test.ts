@@ -51,8 +51,10 @@ Deno.test("batch key", async () => {
     await Promise.all([
       batchedSum({ id: "id1", numbers: [5, 5] }),
       batchedSum({ id: "id2", numbers: [6, 6] }),
+      batchedSum({ id: "toString", numbers: [3, 4] }),
+      batchedSum({ id: "__proto__", numbers: [1, 2] }),
     ]),
-    [10, 12],
+    [10, 12, 7, 3],
   );
 });
 

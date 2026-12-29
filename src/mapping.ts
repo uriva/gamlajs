@@ -21,6 +21,23 @@ export const wrapObject = <V>(key: string) => (value: V) => ({ [key]: value });
 
 type Primitive = string | number | symbol;
 
+const setOwn = <K extends Primitive, V>(
+  obj: Record<K, V>,
+  key: K,
+  value: V,
+) => {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } else {
+    obj[key] = value;
+  }
+};
+
 /** Group by multiple keys with a reducer. */
 export const groupByManyReduce = <T, S, K extends Primitive>(
   keys: (_: T) => K[],
@@ -31,7 +48,11 @@ export const groupByManyReduce = <T, S, K extends Primitive>(
   const result = {} as Record<K, S>;
   for (const x of it) {
     for (const key of keys(x)) {
-      result[key] = reducer(key in result ? result[key] : initial(), x);
+      setOwn(
+        result,
+        key,
+        reducer(Object.hasOwn(result, key) ? result[key] : initial(), x),
+      );
     }
   }
   return result;
@@ -45,7 +66,11 @@ export const count: <T extends string | number | symbol>(
     counts: Record<T, number>,
     element: T,
   ): Record<T, number> => {
-    counts[element] = (counts[element] || 0) + 1;
+    setOwn(
+      counts,
+      element,
+      (Object.hasOwn(counts, element) ? counts[element] : 0) + 1,
+    );
     return counts;
   },
   () => ({}),
@@ -62,7 +87,11 @@ export const groupByReduce = <T, S, K extends Primitive>(
   for (let i = 0; i < it.length; i++) {
     const x = it[i];
     const k = key(x);
-    result[k] = reducer(k in result ? result[k] : initial(), x);
+    setOwn(
+      result,
+      k,
+      reducer(Object.hasOwn(result, k) ? result[k] : initial(), x),
+    );
   }
   return result;
 };
@@ -175,7 +204,7 @@ const mapRecordEntries = (
     if (isPromise(v)) {
       (promises ??= []).push([i, v]);
     } else {
-      out[keys[i]] = v;
+      setOwn(out, keys[i], v);
     }
   }
   if (!promises) return out;
@@ -184,9 +213,13 @@ const mapRecordEntries = (
     let pi = 0;
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
-      ordered[k] = pi < promises!.length && promises![pi][0] === i
-        ? resolved[pi++]
-        : out[k];
+      setOwn(
+        ordered,
+        k,
+        pi < promises!.length && promises![pi][0] === i
+          ? resolved[pi++]
+          : out[k],
+      );
     }
     return ordered;
   });
@@ -204,11 +237,11 @@ const filterRecord = (
     const v = obj[k];
     const keep = checkEntry(k, v);
     if (checks === null && !isPromise(keep)) {
-      if (keep) result[k] = v;
+      if (keep) setOwn(result, k, v);
     } else {
       if (checks === null) {
         checks = new Array(keys.length);
-        for (let j = 0; j < i; j++) checks[j] = keys[j] in result;
+        for (let j = 0; j < i; j++) checks[j] = Object.hasOwn(result, keys[j]);
       }
       checks[i] = keep;
     }
@@ -217,7 +250,7 @@ const filterRecord = (
   return Promise.all(checks).then((resolved) => {
     const out: Record<string, unknown> = {};
     for (let i = 0; i < keys.length; i++) {
-      if (resolved[i]) out[keys[i]] = obj[keys[i]];
+      if (resolved[i]) setOwn(out, keys[i], obj[keys[i]]);
     }
     return out;
   });
@@ -270,7 +303,7 @@ export const keyMap = <Value, F extends Func>(
     const build = (resolved: unknown[]) => {
       const out: Record<string, Value> = {};
       for (let i = 0; i < keys.length; i++) {
-        out[resolved[i] as string] = obj[keys[i]];
+        setOwn(out, resolved[i] as string, obj[keys[i]]);
       }
       return out;
     };
